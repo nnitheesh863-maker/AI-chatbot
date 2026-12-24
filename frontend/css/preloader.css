@@ -132,30 +132,38 @@
 }
 
 .preloader__percent-row {
-  display: flex;
+  display: inline-flex;
   align-items: baseline;
-  gap: 4px;
-  line-height: 1;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 20px;
+  border-radius: 999px;
+  background: rgba(5, 24, 19, 0.62);
+  border: 1px solid rgba(16, 249, 178, 0.28);
+  box-shadow: 0 0 24px rgba(16, 249, 178, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(10px);
+  line-height: 1.05;
 }
 
 .preloader__percent {
   font-family: var(--font-display, system-ui, sans-serif);
-  font-size: clamp(58px, 11vw, 82px);
+  font-size: clamp(30px, 4.6vw, 40px);
   font-weight: 700;
+  letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
-  background: linear-gradient(125deg, #ffffff 0%, #6ee7b7 38%, #10f9b2 65%, #f5c84c 100%);
+  background: linear-gradient(120deg, #ffffff 0%, #6ee7b7 35%, #10f9b2 65%, #f5c84c 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 0 24px rgba(16, 249, 178, 0.45));
+  filter: drop-shadow(0 0 14px rgba(16, 249, 178, 0.48));
 }
 
 .preloader__percent-sym {
   font-family: var(--font-mono, monospace);
-  font-size: 22px;
-  font-weight: 600;
-  color: #10f9b2;
-  text-shadow: 0 0 14px rgba(16, 249, 178, 0.75);
+  font-size: 14px;
+  font-weight: 700;
+  color: #f5c84c;
+  text-shadow: 0 0 10px rgba(245, 200, 76, 0.65);
 }
 
 .preloader__status {

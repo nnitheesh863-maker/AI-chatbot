@@ -36,11 +36,13 @@ function buildTitleFromPrompt(text) {
 }
 
 export class ChatManager {
-  constructor({ getSettings, getCores }) {
+  constructor({ getSettings, getCores, getUserKey }) {
     this.getSettings = getSettings;
     this.getCores = getCores;
-    this.conversations = loadConversations();
-    this.activeId = loadActiveConversationId();
+    this.getUserKey = getUserKey || (() => "guest");
+    this.userKey = this.getUserKey();
+    this.conversations = loadConversations(this.userKey);
+    this.activeId = loadActiveConversationId(this.userKey);
     this.searchQuery = "";
     this.isGenerating = false;
 
@@ -59,13 +61,27 @@ export class ChatManager {
     this.hudFloat = document.getElementById("hud-float");
   }
 
+  switchUser(userKey) {
+    if (this.isGenerating) return;
+    this.userKey = userKey;
+    this.conversations = loadConversations(this.userKey);
+    this.activeId = loadActiveConversationId(this.userKey);
+    if (this.activeId && !this.conversations.some((c) => c.id === this.activeId)) {
+      this.activeId = this.conversations[0]?.id || null;
+    }
+    this.searchQuery = "";
+    this.renderSidebar();
+    this.renderChatView();
+    setCoreVisualState("idle", this.getCores());
+  }
+
   getActiveConversation() {
     return this.conversations.find((c) => c.id === this.activeId) || null;
   }
 
   persist() {
-    saveConversations(this.conversations);
-    saveActiveConversationId(this.activeId);
+    saveConversations(this.conversations, this.userKey);
+    saveActiveConversationId(this.activeId, this.userKey);
   }
 
   renderSidebar() {
@@ -162,7 +178,7 @@ export class ChatManager {
   clearAllConversations() {
     this.conversations = [];
     this.activeId = null;
-    clearAllStoredConversations();
+    clearAllStoredConversations(this.userKey);
     this.renderSidebar();
     this.renderChatView();
     setCoreVisualState("idle", this.getCores());

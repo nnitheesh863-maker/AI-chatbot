@@ -1,14 +1,24 @@
 /**
  * JARVIS AI — Application Bootstrap
  * ---------------------------------
- * Wires together the 3D WebGL core, ambient particles, conversation manager,
+ * Wires together operator identity, per-user isolated chat history,
+ * friend direct messaging, the 3D WebGL core, ambient particles,
  * backend health checks, keyboard shortcuts, and interactive UI controls.
  */
 
 import { checkServerHealth } from "./api.js";
 import { mountJarvisCore, initAmbientParticles } from "./core3d.js";
-import { loadSettings, saveSettings } from "./storage.js";
+import {
+  loadSettings,
+  saveSettings,
+  loadCurrentUser,
+  saveCurrentUser,
+  loadUsers,
+  registerLocalUser,
+  normalizeUserKey,
+} from "./storage.js";
 import { ChatManager } from "./chat.js";
+import { MessagesManager } from "./messages.js";
 import {
   updateServerStatusUI,
   setSidebarOpen,
@@ -22,6 +32,7 @@ const MAX_INPUT_LEN = 4000;
 
 document.addEventListener("DOMContentLoaded", async () => {
   let settings = loadSettings();
+  let currentUser = loadCurrentUser();
   const cores = [];
 
   // Initialize ambient background particle field
@@ -36,16 +47,135 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   let hudCore = null;
 
-  // Initialize Chat Manager
+  // Profile UI helpers
+  const profileNameEl = document.getElementById("profile-name");
+  const profileAvatarEl = document.getElementById("profile-avatar");
+  const welcomeTitleEl = document.querySelector(".welcome-title");
+
+  function syncUserUI() {
+    const name = currentUser?.name || "Operator";
+    if (profileNameEl) profileNameEl.textContent = name;
+    if (profileAvatarEl) profileAvatarEl.textContent = name.charAt(0).toUpperCase();
+    if (welcomeTitleEl && currentUser) {
+      welcomeTitleEl.innerHTML = "";
+      welcomeTitleEl.append(`Welcome, ${name}. I'm `);
+      const span = document.createElement("span");
+      span.className = "gradient-text";
+      span.textContent = "JARVIS AI";
+      welcomeTitleEl.appendChild(span);
+    }
+  }
+
+  // Initialize Chat Manager scoped to active user
   const chat = new ChatManager({
     getSettings: () => settings,
     getCores: () => cores,
+    getUserKey: () => currentUser?.key || "guest",
   });
 
+  // Initialize Friend Direct Messages Manager
+  const messages = new MessagesManager({
+    getCurrentUser: () => currentUser,
+  });
+
+  function applyActiveUser(user) {
+    currentUser = user;
+    saveCurrentUser(user);
+    syncUserUI();
+    chat.switchUser(user.key);
+    messages.resetForUserSwitch();
+    messages.syncFromServer();
+  }
+
+  syncUserUI();
   chat.renderSidebar();
   chat.renderChatView();
+  if (currentUser) {
+    messages.syncFromServer();
+  }
 
-  // Check backend health & Hugging Face configuration
+  // Operator Identity Modal
+  const authModal = document.getElementById("auth-modal");
+  const authForm = document.getElementById("auth-form");
+  const authInput = document.getElementById("auth-name-input");
+  const authError = document.getElementById("auth-error");
+  const authRecent = document.getElementById("auth-recent");
+  const authChips = document.getElementById("auth-chips");
+
+  function openAuthModal() {
+    if (!authModal) return;
+    if (authError) authError.hidden = true;
+    if (authInput) authInput.value = "";
+
+    const users = loadUsers();
+    if (authRecent && authChips) {
+      authChips.innerHTML = "";
+      authRecent.hidden = users.length === 0;
+      users.forEach((u) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "auth-chip";
+        chip.textContent = u.name;
+        chip.addEventListener("click", () => {
+          applyActiveUser(u);
+          authModal.hidden = true;
+          showToast(`Signed in as ${u.name}.`, "success");
+          messageInput?.focus();
+        });
+        authChips.appendChild(chip);
+      });
+    }
+
+    authModal.hidden = false;
+    setTimeout(() => authInput?.focus(), 60);
+  }
+
+  authForm?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const raw = authInput?.value.trim() || "";
+    const key = normalizeUserKey(raw);
+    if (!key || raw.length < 2) {
+      if (authError) {
+        authError.textContent = "Please enter your name (at least 2 letters or numbers).";
+        authError.hidden = false;
+      }
+      return;
+    }
+    const record = registerLocalUser(raw);
+    if (!record) return;
+    applyActiveUser(record);
+    authModal.hidden = true;
+    showToast(`Welcome, ${record.name}!`, "success");
+    messageInput?.focus();
+  });
+
+  // If no user signed in yet, prompt right after the 3D preloader completes
+  if (!currentUser) {
+    const waitPreloader = setInterval(() => {
+      if (!document.getElementById("jarvis-preloader")) {
+        clearInterval(waitPreloader);
+        if (!currentUser) openAuthModal();
+      }
+    }, 180);
+  }
+
+  // Click profile card to switch user
+  document.getElementById("profile-switch-btn")?.addEventListener("click", () => {
+    setSidebarOpen(false);
+    openAuthModal();
+  });
+
+  // Messages button
+  document.getElementById("messages-btn")?.addEventListener("click", () => {
+    setSidebarOpen(false);
+    if (!currentUser) {
+      openAuthModal();
+      return;
+    }
+    messages.open();
+  });
+
+  // Check backend health & AI configuration
   async function refreshHealth() {
     const health = await checkServerHealth();
     updateServerStatusUI(health);
@@ -89,6 +219,10 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   chatForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (!currentUser) {
+      openAuthModal();
+      return;
+    }
     const text = messageInput?.value || "";
     if (!text.trim() || chat.isGenerating) return;
     messageInput.value = "";
@@ -101,10 +235,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("prompt-grid")?.addEventListener("click", (e) => {
     const card = e.target.closest(".prompt-card");
     if (!card) return;
-    const prompt = card.dataset.prompt;
-    if (prompt) {
-      chat.sendMessage(prompt);
+    if (!currentUser) {
+      openAuthModal();
+      return;
     }
+    const prompt = card.dataset.prompt;
+    if (prompt) chat.sendMessage(prompt);
   });
 
   // Copy code button delegation inside markdown blocks
@@ -144,7 +280,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("clear-chat-btn")?.addEventListener("click", async () => {
     const conv = chat.getActiveConversation();
     if (!conv) return;
-    const ok = await askConfirm("Delete Conversation", `Remove "${conv.title}" from your local chat history?`, "Delete");
+    const ok = await askConfirm("Delete Conversation", `Remove "${conv.title}" from your chat history?`, "Delete");
     if (ok) chat.clearCurrentConversation();
   });
 
@@ -155,7 +291,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     const ok = await askConfirm(
       "Clear All Conversations",
-      "This permanently removes all saved conversations from this browser's localStorage.",
+      `This permanently removes all saved conversations for ${currentUser?.name || "this user"}.`,
       "Clear All"
     );
     if (ok) chat.clearAllConversations();
@@ -250,6 +386,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       chat.startNewChat();
     } else if (e.key === "Escape") {
       closeSettings();
+      messages.close();
       setSidebarOpen(false);
     }
   });

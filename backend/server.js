@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HF_MODEL, isTokenConfigured } from "./config/huggingface.js";
 import chatRoutes from "./routes/chatRoutes.js";
+import messageRoutes from "./routes/messageRoutes.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -99,6 +100,7 @@ const chatLimiter = rateLimit({
 
 app.use("/api/chat", chatLimiter);
 app.use("/api", chatRoutes);
+app.use("/api", messageRoutes);
 
 // API 404 handler
 app.use("/api", notFoundHandler);

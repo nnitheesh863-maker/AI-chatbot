@@ -1,14 +1,19 @@
 /**
- * Local Storage Persistence Layer
- * -------------------------------
- * Stores conversation history and UI preferences in browser localStorage.
- * Note: This is local browser persistence, NOT permanent server-side AI memory.
+ * Per-User Local Storage Persistence Layer
+ * ----------------------------------------
+ * Isolates AI chat history for each user profile so every new user starts
+ * with a fresh, empty chat list and only sees their own conversations.
+ * Also persists known friend profiles and direct message threads locally.
  */
 
 const KEYS = {
-  conversations: "jarvis_ai_conversations_v1",
-  activeId: "jarvis_ai_active_id_v1",
+  currentUser: "jarvis_ai_current_user_v1",
+  users: "jarvis_ai_users_v1",
+  conversationsPrefix: "jarvis_ai_chats_u_",
+  activeIdPrefix: "jarvis_ai_active_u_",
   settings: "jarvis_ai_settings_v1",
+  directMessages: "jarvis_ai_direct_messages_v1",
+  lastReadPrefix: "jarvis_ai_dm_read_u_",
 };
 
 const DEFAULT_SETTINGS = {
@@ -37,38 +42,137 @@ function safeWrite(key, value) {
   }
 }
 
-export function loadConversations() {
-  const list = safeRead(KEYS.conversations, []);
+export function normalizeUserKey(name) {
+  return String(name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 32);
+}
+
+export function makeThreadKey(keyA, keyB) {
+  return [keyA, keyB].sort().join("__");
+}
+
+// ---- Active User & Directory ----
+export function loadCurrentUser() {
+  const user = safeRead(KEYS.currentUser, null);
+  if (!user || typeof user.key !== "string" || typeof user.name !== "string") return null;
+  return user;
+}
+
+export function saveCurrentUser(user) {
+  if (!user) {
+    try { window.localStorage.removeItem(KEYS.currentUser); } catch {}
+    return;
+  }
+  safeWrite(KEYS.currentUser, user);
+  registerLocalUser(user.name);
+}
+
+export function loadUsers() {
+  const list = safeRead(KEYS.users, []);
+  if (!Array.isArray(list)) return [];
+  return list.filter((u) => u && typeof u.key === "string" && typeof u.name === "string");
+}
+
+export function registerLocalUser(rawName) {
+  const name = String(rawName || "").replace(/\s+/g, " ").trim().slice(0, 30);
+  const key = normalizeUserKey(name);
+  if (!key || name.length < 2) return null;
+
+  const list = loadUsers();
+  const existingIdx = list.findIndex((u) => u.key === key);
+  const record = {
+    key,
+    name: existingIdx >= 0 ? list[existingIdx].name : name,
+    lastSeen: new Date().toISOString(),
+  };
+
+  if (existingIdx >= 0) {
+    list[existingIdx] = record;
+  } else {
+    list.push(record);
+  }
+  safeWrite(KEYS.users, list.slice(0, 100));
+  return record;
+}
+
+export function mergeUsers(remoteUsers = []) {
+  const map = new Map();
+  loadUsers().forEach((u) => map.set(u.key, u));
+  remoteUsers.forEach((u) => {
+    if (u?.key && u?.name) {
+      map.set(u.key, { key: u.key, name: u.name, lastSeen: u.lastSeen || new Date().toISOString() });
+    }
+  });
+  const merged = Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  safeWrite(KEYS.users, merged.slice(0, 100));
+  return merged;
+}
+
+// ---- Per-User Isolated AI Chat History ----
+function getUserKeyOrDefault(userKey) {
+  return normalizeUserKey(userKey || loadCurrentUser()?.key || "guest") || "guest";
+}
+
+export function loadConversations(userKey) {
+  const key = KEYS.conversationsPrefix + getUserKeyOrDefault(userKey);
+  const list = safeRead(key, []);
   if (!Array.isArray(list)) return [];
   return list.filter((c) => c && typeof c.id === "string" && Array.isArray(c.messages));
 }
 
-export function saveConversations(conversations) {
-  // Keep up to 100 most recent conversations so localStorage stays lightweight
-  const trimmed = conversations.slice(0, 100);
-  return safeWrite(KEYS.conversations, trimmed);
+export function saveConversations(conversations, userKey) {
+  const key = KEYS.conversationsPrefix + getUserKeyOrDefault(userKey);
+  return safeWrite(key, conversations.slice(0, 100));
 }
 
-export function loadActiveConversationId() {
+export function loadActiveConversationId(userKey) {
   try {
-    return window.localStorage.getItem(KEYS.activeId) || null;
+    return window.localStorage.getItem(KEYS.activeIdPrefix + getUserKeyOrDefault(userKey)) || null;
   } catch {
     return null;
   }
 }
 
-export function saveActiveConversationId(id) {
+export function saveActiveConversationId(id, userKey) {
+  const key = KEYS.activeIdPrefix + getUserKeyOrDefault(userKey);
   try {
-    if (!id) {
-      window.localStorage.removeItem(KEYS.activeId);
-    } else {
-      window.localStorage.setItem(KEYS.activeId, id);
-    }
-  } catch {
-    // Ignore storage errors in restricted browsing modes
-  }
+    if (!id) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, id);
+  } catch {}
 }
 
+export function clearAllStoredConversations(userKey) {
+  const suffix = getUserKeyOrDefault(userKey);
+  try {
+    window.localStorage.removeItem(KEYS.conversationsPrefix + suffix);
+    window.localStorage.removeItem(KEYS.activeIdPrefix + suffix);
+  } catch {}
+}
+
+// ---- Friend Direct Messages (Shared Threads) ----
+export function loadAllDirectThreads() {
+  const map = safeRead(KEYS.directMessages, {});
+  return map && typeof map === "object" && !Array.isArray(map) ? map : {};
+}
+
+export function saveAllDirectThreads(threadMap) {
+  return safeWrite(KEYS.directMessages, threadMap);
+}
+
+export function loadLastReadMap(userKey) {
+  const map = safeRead(KEYS.lastReadPrefix + getUserKeyOrDefault(userKey), {});
+  return map && typeof map === "object" ? map : {};
+}
+
+export function saveLastReadMap(userKey, readMap) {
+  return safeWrite(KEYS.lastReadPrefix + getUserKeyOrDefault(userKey), readMap);
+}
+
+// ---- UI Settings ----
 export function loadSettings() {
   const stored = safeRead(KEYS.settings, {});
   return {
@@ -83,13 +187,4 @@ export function loadSettings() {
 
 export function saveSettings(settings) {
   return safeWrite(KEYS.settings, { ...DEFAULT_SETTINGS, ...settings });
-}
-
-export function clearAllStoredConversations() {
-  try {
-    window.localStorage.removeItem(KEYS.conversations);
-    window.localStorage.removeItem(KEYS.activeId);
-  } catch {
-    // Ignore storage errors
-  }
 }
