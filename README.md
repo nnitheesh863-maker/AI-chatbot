@@ -17,11 +17,17 @@
   <img src="https://img.shields.io/badge/Node.js_22+-339933?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="Node.js" />
   <img src="https://img.shields.io/badge/Express.js-A855F7?style=for-the-badge&logo=express&logoColor=white" alt="Express.js" />
   <img src="https://img.shields.io/badge/OpenRouter_Free-10F9B2?style=for-the-badge&logo=openai&logoColor=040714" alt="OpenRouter Free" />
-  <img src="https://img.shields.io/badge/Vercel_Ready-EC4899?style=for-the-badge&logo=vercel&logoColor=white" alt="Vercel Ready" />
+  <a href="https://ai-chatbot-backend-theta.vercel.app/"><img src="https://img.shields.io/badge/Live_Demo-EC4899?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Demo on Vercel" /></a>
+</p>
+
+<!-- Live Demo Callout -->
+<p>
+  <a href="https://ai-chatbot-backend-theta.vercel.app/"><strong>🌐 Launch Live App → https://ai-chatbot-backend-theta.vercel.app/</strong></a>
 </p>
 
 <!-- Quick Navigation -->
 <p>
+  <a href="https://ai-chatbot-backend-theta.vercel.app/"><strong>🌐 Live Demo</strong></a> ·
   <a href="#-features"><strong>✨ Features</strong></a> ·
   <a href="#-interactive-3d-neural-arc-core"><strong>🌀 3D Model</strong></a> ·
   <a href="#-architecture"><strong>🏗 Architecture</strong></a> ·
@@ -213,14 +219,18 @@ Open **http://localhost:5000** in your browser.
 
 ## ▲ Deploy on Vercel
 
-This repository is pre-configured for one-click Vercel deployment using [`vercel.json`](vercel.json), [`api/index.js`](api/index.js), and root [`package.json`](package.json).
+> **🌐 Live Production Deployment:** [https://ai-chatbot-backend-theta.vercel.app/](https://ai-chatbot-backend-theta.vercel.app/)  
+> **🩺 Live Health Endpoint:** [https://ai-chatbot-backend-theta.vercel.app/api/health](https://ai-chatbot-backend-theta.vercel.app/api/health)
+
+This repository is pre-configured for Vercel deployment using [`vercel.json`](vercel.json), [`api/index.js`](api/index.js), and root [`package.json`](package.json).
 
 1. Push this project to GitHub (make sure `backend/.env` is **not** committed — it's ignored by `.gitignore`).
 2. Import the repository in **Vercel Dashboard**.
 3. Keep the defaults:
    - **Framework Preset:** `Other`
-   - **Root Directory:** `./`
-   - **Build Command:** *(leave empty)*
+   - **Root Directory:** *(leave empty / `./`, NOT `backend`)*
+   - **Build Command:** *(leave override OFF — `vercel.json` copies `frontend/` into `public/`)*
+   - **Output Directory:** *(leave override OFF — `vercel.json` uses `public`)*
 4. Add **Environment Variables** in **Project Settings → Environment Variables**:
 
    | Name | Value | Required |
@@ -228,9 +238,9 @@ This repository is pre-configured for one-click Vercel deployment using [`vercel
    | `OPENROUTER_API_KEY` | Your `sk-or-v1-...` key | **Yes** |
    | `AI_MODEL` | `openrouter/free` | **Yes** |
    | `APP_NAME` | `JARVIS AI` | Optional |
-   | `APP_URL` | `https://your-domain.vercel.app` | Optional *(custom domains)* |
+   | `APP_URL` | `https://ai-chatbot-backend-theta.vercel.app` | Optional *(recommended)* |
 
-5. Click **Deploy** — Vercel serves `frontend/` (including `jarvis_core.glb` with `model/gltf-binary` MIME header) globally from the CDN and routes `/api/*` to the Express Serverless Function (`maxDuration: 60s`).
+5. Click **Deploy** — Vercel runs `rm -rf public && cp -r frontend public`, serves `public/` (including `jarvis_core.glb` with `model/gltf-binary` MIME header) globally from the CDN, and routes `/api/*` to the Express Serverless Function (`maxDuration: 60s`).
 
 ---
 
@@ -289,7 +299,10 @@ Safe health check revealing server status and model configuration (never leaks s
 ### Quick Test Commands
 
 ```powershell
-# Health check
+# Health check (production)
+Invoke-RestMethod https://ai-chatbot-backend-theta.vercel.app/api/health
+
+# Health check (local)
 Invoke-RestMethod http://localhost:5000/api/health
 
 # Validation check (expects HTTP 400)
