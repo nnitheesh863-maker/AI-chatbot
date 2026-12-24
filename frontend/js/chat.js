@@ -213,12 +213,12 @@ export class ChatManager {
   async _animateTypewriter(mdElement, fullMarkdown) {
     const settings = this.getSettings();
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!settings.typewriter || reduced || fullMarkdown.length > 2600) {
+    if (!settings.typewriter || reduced || fullMarkdown.length > 900) {
       mdElement.innerHTML = renderMarkdown(fullMarkdown);
       return;
     }
 
-    const step = Math.max(8, Math.ceil(fullMarkdown.length / 55));
+    const step = Math.max(24, Math.ceil(fullMarkdown.length / 14));
     let cursor = 0;
 
     await new Promise((resolve) => {
@@ -227,7 +227,7 @@ export class ChatManager {
         mdElement.innerHTML = renderMarkdown(fullMarkdown.slice(0, cursor));
         this.scrollToBottom(false);
         if (cursor < fullMarkdown.length) {
-          setTimeout(tick, 18);
+          setTimeout(tick, 10);
         } else {
           resolve();
         }

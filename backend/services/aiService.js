@@ -6,20 +6,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../.env") });
 
 const OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions";
+const DEFAULT_FALLBACK_MODEL = "nvidia/nemotron-3.5-lightning:free";
+const FAST_ATTEMPT_TIMEOUT_MS = 12000;
+const MAX_CONTEXT_TURNS = 16;
 
 const JARVIS_SYSTEM_PROMPT = [
-  "You are JARVIS AI, an intelligent, calm, and helpful personal AI assistant.",
-  "Always give very clean, crystal-clear, well-structured answers.",
-  "Start with a direct answer, then use short paragraphs, clear headings, or bullet points when helpful.",
-  "Use fenced code blocks with the exact language name for all code examples.",
-  "Explain concepts simply so beginners can follow easily, while remaining accurate and thorough for developers.",
-  "Avoid fluff, filler, or repetition. If you are uncertain about a fact, state it honestly.",
+  "You are JARVIS AI, a fast, sharp, and helpful personal AI assistant.",
+  "Answer immediately and clearly — no filler, no rambling, no preamble.",
+  "Use short paragraphs, bullet points, and fenced code blocks with the language name when helpful.",
+  "Keep explanations beginner-friendly yet accurate.",
+  "If you are uncertain about a fact, say so briefly instead of guessing.",
 ].join(" ");
 
 function getConfig() {
   const apiKey = (process.env.OPENROUTER_API_KEY || "").trim();
   const model = (process.env.AI_MODEL || "openrouter/free").trim();
-  const timeoutMs = Number(process.env.AI_TIMEOUT_MS) > 0 ? Number(process.env.AI_TIMEOUT_MS) : 45000;
+  const timeoutMs = Number(process.env.AI_TIMEOUT_MS) > 0 ? Number(process.env.AI_TIMEOUT_MS) : 30000;
   const appUrl = (process.env.APP_URL || "http://localhost:5000").trim();
   const appName = (process.env.APP_NAME || "JARVIS AI").trim();
   return { apiKey, model, timeoutMs, appUrl, appName };
@@ -33,24 +35,15 @@ function createServiceError(message, statusCode, code) {
 }
 
 /**
- * Extract optional <think>...</think> reasoning block emitted by reasoning models
- * so the primary response stays crisp while still making reasoning available.
+ * Strip any leaked <think>...</think> blocks so only the crisp final answer is shown.
  */
-function parseModelOutput(rawContent) {
-  const thinkPattern = /<think>([\s\S]*?)<\/think>/gi;
-  const thoughts = [];
-  let match;
+function stripThinkTags(rawContent) {
+  const cleaned = rawContent.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  return cleaned || rawContent.trim();
+}
 
-  while ((match = thinkPattern.exec(rawContent)) !== null) {
-    const thought = match[1].trim();
-    if (thought) thoughts.push(thought);
-  }
-
-  const cleanedContent = rawContent.replace(thinkPattern, "").trim();
-  return {
-    content: cleanedContent || rawContent.trim(),
-    reasoning: thoughts.length > 0 ? thoughts.join("\n\n") : null,
-  };
+function redactSecret(text) {
+  return String(text || "").replace(/sk-or-[A-Za-z0-9_-]+/g, "[REDACTED]");
 }
 
 /**
@@ -60,14 +53,14 @@ function parseModelOutput(rawContent) {
 function mapHttpError(status, model) {
   if (status === 401) {
     return createServiceError(
-      "OpenRouter authentication failed (HTTP 401). Check that OPENROUTER_API_KEY in backend/.env is valid.",
+      "OpenRouter authentication failed (HTTP 401). Check that OPENROUTER_API_KEY in your environment is valid.",
       401,
       "OPENROUTER_AUTH_INVALID"
     );
   }
   if (status === 402) {
     return createServiceError(
-      "OpenRouter credits or payment required (HTTP 402). Check your OpenRouter account balance or switch to a free model.",
+      "OpenRouter credits or payment required (HTTP 402). Check your OpenRouter balance or use a free model.",
       402,
       "OPENROUTER_CREDITS_REQUIRED"
     );
@@ -81,7 +74,7 @@ function mapHttpError(status, model) {
   }
   if (status === 404) {
     return createServiceError(
-      `Model '${model}' is currently unavailable on OpenRouter (HTTP 404). Update AI_MODEL in backend/.env.`,
+      `Model '${model}' is currently unavailable on OpenRouter (HTTP 404). Update AI_MODEL in your environment.`,
       404,
       "MODEL_UNAVAILABLE"
     );
@@ -108,31 +101,18 @@ function mapHttpError(status, model) {
 }
 
 /**
- * Send conversation messages to OpenRouter's OpenAI-compatible Chat Completions API.
- * Preserves the exact return structure expected by chatController.js.
+ * Execute a single fast OpenRouter chat completion attempt.
  */
-export async function generateChatResponse(conversationMessages, options = {}) {
-  const { apiKey, model, timeoutMs, appUrl, appName } = getConfig();
-
-  if (!apiKey || apiKey === "your_openrouter_api_key_here") {
-    throw createServiceError(
-      "OpenRouter API key is missing or not configured. Add OPENROUTER_API_KEY to backend/.env and restart the server.",
-      503,
-      "OPENROUTER_KEY_MISSING"
-    );
-  }
-
+async function callOpenRouterOnce({ apiKey, model, messages, temperature, appUrl, appName, disableReasoning, timeoutMs }) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   const payload = {
     model,
-    messages: [
-      { role: "system", content: JARVIS_SYSTEM_PROMPT },
-      ...conversationMessages.map(({ role, content }) => ({ role, content })),
-    ],
-    max_tokens: 1500,
-    temperature: options.temperature ?? 0.7,
+    messages,
+    max_tokens: 900,
+    temperature,
+    ...(disableReasoning ? { reasoning: { enabled: false } } : {}),
   };
 
   try {
@@ -156,60 +136,49 @@ export async function generateChatResponse(conversationMessages, options = {}) {
     }
 
     if (!response.ok) {
-      const safeDetail = typeof data?.error?.message === "string"
-        ? data.error.message.replace(/sk-or-[A-Za-z0-9_-]+/g, "[REDACTED]")
-        : "Upstream error";
-      console.error("[JARVIS OpenRouter Error]", {
-        model,
-        status: response.status,
-        detail: safeDetail,
-      });
+      const safeDetail = redactSecret(data?.error?.message || "Upstream error");
+      console.error("[JARVIS OpenRouter Error]", { model, status: response.status, detail: safeDetail });
 
-      const lowerDetail = safeDetail.toLowerCase();
+      const lower = safeDetail.toLowerCase();
       if (
         response.status === 400 &&
-        (lowerDetail.includes("model") && (lowerDetail.includes("not found") || lowerDetail.includes("invalid") || lowerDetail.includes("not a valid")))
+        lower.includes("model") &&
+        (lower.includes("not found") || lower.includes("invalid") || lower.includes("not a valid"))
       ) {
         throw mapHttpError(404, model);
       }
 
-      throw mapHttpError(response.status, model);
+      const err = mapHttpError(response.status, model);
+      // Flag mandatory-reasoning rejections so we can gracefully fall back
+      err.retryable =
+        [404, 429, 500, 502, 503].includes(response.status) ||
+        (response.status === 400 && lower.includes("reasoning"));
+      throw err;
     }
 
     if (data?.error) {
-      const safeDetail = typeof data.error?.message === "string"
-        ? data.error.message.replace(/sk-or-[A-Za-z0-9_-]+/g, "[REDACTED]")
-        : "Upstream error";
+      const safeDetail = redactSecret(data.error?.message || "Upstream error");
       console.error("[JARVIS OpenRouter Payload Error]", { model, detail: safeDetail });
       const errCode = Number(data.error?.code);
-      if ([401, 402, 403, 404, 429, 500, 502, 503].includes(errCode)) {
-        throw mapHttpError(errCode, model);
-      }
-      throw createServiceError("Unable to generate a response from OpenRouter right now.", 502, "PROVIDER_ERROR");
+      const err = [401, 402, 403, 404, 429, 500, 502, 503].includes(errCode)
+        ? mapHttpError(errCode, model)
+        : createServiceError("Unable to generate a response from OpenRouter right now.", 502, "PROVIDER_ERROR");
+      err.retryable = [404, 429, 500, 502, 503].includes(errCode);
+      throw err;
     }
 
     const choice = data?.choices?.[0];
-    const message = choice?.message;
-    const rawContent = typeof message?.content === "string" ? message.content : "";
+    const rawContent = typeof choice?.message?.content === "string" ? choice.message.content : "";
 
     if (!rawContent.trim()) {
-      throw createServiceError("OpenRouter returned an empty response. Please try again.", 502, "EMPTY_RESPONSE");
+      const emptyErr = createServiceError("OpenRouter returned an empty response. Please try again.", 502, "EMPTY_RESPONSE");
+      emptyErr.retryable = true;
+      throw emptyErr;
     }
-
-    const parsed = parseModelOutput(rawContent);
-    const providerReasoning =
-      typeof message?.reasoning === "string" && message.reasoning.trim()
-        ? message.reasoning.trim()
-        : typeof message?.reasoning_content === "string" && message.reasoning_content.trim()
-          ? message.reasoning_content.trim()
-          : null;
 
     return {
       role: "assistant",
-      content: parsed.content,
-      ...(parsed.reasoning || providerReasoning
-        ? { reasoning: providerReasoning || parsed.reasoning }
-        : {}),
+      content: stripThinkTags(rawContent),
       model: typeof data?.model === "string" && data.model.trim() ? data.model.trim() : model,
     };
   } catch (error) {
@@ -218,7 +187,9 @@ export async function generateChatResponse(conversationMessages, options = {}) {
     }
     if (error?.name === "AbortError") {
       console.error("[JARVIS OpenRouter Timeout]", { model, timeoutMs });
-      throw createServiceError("OpenRouter took too long to respond. Please try again.", 504, "PROVIDER_TIMEOUT");
+      const err = createServiceError("OpenRouter took too long to respond. Please try again.", 504, "PROVIDER_TIMEOUT");
+      err.retryable = true;
+      throw err;
     }
     const lower = String(error?.message || "").toLowerCase();
     if (
@@ -240,4 +211,66 @@ export async function generateChatResponse(conversationMessages, options = {}) {
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+/**
+ * Send conversation messages to OpenRouter with reasoning/overthinking disabled
+ * for instant, crisp replies and automatic fast fallback on rate limits or timeouts.
+ */
+export async function generateChatResponse(conversationMessages, options = {}) {
+  const { apiKey, model, timeoutMs, appUrl, appName } = getConfig();
+
+  if (!apiKey || apiKey === "your_openrouter_api_key_here") {
+    throw createServiceError(
+      "OpenRouter API key is missing or not configured. Add OPENROUTER_API_KEY to backend/.env and restart the server.",
+      503,
+      "OPENROUTER_KEY_MISSING"
+    );
+  }
+
+  // Trim very long chat histories to keep prompt latency low while preserving context
+  const trimmedHistory = conversationMessages
+    .slice(-MAX_CONTEXT_TURNS)
+    .map(({ role, content }) => ({ role, content }));
+
+  const messages = [
+    { role: "system", content: JARVIS_SYSTEM_PROMPT },
+    ...trimmedHistory,
+  ];
+  const temperature = options.temperature ?? 0.6;
+  const perAttemptMs = Math.min(timeoutMs, FAST_ATTEMPT_TIMEOUT_MS);
+
+  // Ordered fast-reply plan:
+  // 1. Primary model with reasoning disabled (zero overthinking delay)
+  // 2. Verified fast non-thinking fallback model with reasoning disabled
+  // 3. Final safety fallback on primary model without reasoning flag (for mandatory-reasoning endpoints)
+  const attempts = [
+    { model, disableReasoning: true },
+    ...(model !== DEFAULT_FALLBACK_MODEL ? [{ model: DEFAULT_FALLBACK_MODEL, disableReasoning: true }] : []),
+    { model, disableReasoning: false },
+  ];
+
+  let lastError = null;
+  for (const attempt of attempts) {
+    try {
+      return await callOpenRouterOnce({
+        apiKey,
+        model: attempt.model,
+        messages,
+        temperature,
+        appUrl,
+        appName,
+        disableReasoning: attempt.disableReasoning,
+        timeoutMs: perAttemptMs,
+      });
+    } catch (error) {
+      lastError = error;
+      // Do not retry auth, billing, forbidden, or offline network errors
+      if (!error?.retryable) {
+        throw error;
+      }
+    }
+  }
+
+  throw lastError || createServiceError("Unable to generate a response from OpenRouter right now.", 502, "PROVIDER_ERROR");
 }
