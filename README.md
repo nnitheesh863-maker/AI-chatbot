@@ -1,115 +1,175 @@
-# JARVIS AI — Full Stack Neural Assistant
+<div align="center">
 
-A production-quality, full-stack AI chatbot built with **Vanilla HTML5, CSS3, ES6+ JavaScript**, a **custom zero-dependency WebGL 3D `.glb` Neural Arc Core** (with a Blender Python generator script), and a secure **Node.js + Express** backend powered by **OpenRouter (`openrouter/free`)**.
+<!-- Animated 3D Holographic Hero Banner -->
+<img src="assets/readme/jarvis-hero-banner.svg" alt="JARVIS AI — Interactive 3D Neural Arc Core Hero Banner" width="100%" />
 
-No frontend frameworks. No fake responses. No exposed API tokens.
+<br />
+<br />
+
+<!-- Vibrant Tech Badges -->
+<p>
+  <img src="https://img.shields.io/badge/HTML5-E34F26?style=for-the-badge&logo=html5&logoColor=white" alt="HTML5" />
+  <img src="https://img.shields.io/badge/CSS3-00B4D8?style=for-the-badge&logo=css3&logoColor=white" alt="CSS3" />
+  <img src="https://img.shields.io/badge/Vanilla_ES6+-F7DF1E?style=for-the-badge&logo=javascript&logoColor=000000" alt="Vanilla ES6+" />
+  <img src="https://img.shields.io/badge/WebGL_GLB_2.0-00F5FF?style=for-the-badge&logo=webgl&logoColor=040714" alt="WebGL GLB 2.0" />
+  <img src="https://img.shields.io/badge/Blender_bpy-F5792A?style=for-the-badge&logo=blender&logoColor=white" alt="Blender" />
+  <br />
+  <img src="https://img.shields.io/badge/Node.js_22+-339933?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="Node.js" />
+  <img src="https://img.shields.io/badge/Express.js-A855F7?style=for-the-badge&logo=express&logoColor=white" alt="Express.js" />
+  <img src="https://img.shields.io/badge/OpenRouter_Free-10F9B2?style=for-the-badge&logo=openai&logoColor=040714" alt="OpenRouter Free" />
+  <img src="https://img.shields.io/badge/Vercel_Ready-EC4899?style=for-the-badge&logo=vercel&logoColor=white" alt="Vercel Ready" />
+</p>
+
+<!-- Quick Navigation -->
+<p>
+  <a href="#-features"><strong>✨ Features</strong></a> ·
+  <a href="#-interactive-3d-neural-arc-core"><strong>🌀 3D Model</strong></a> ·
+  <a href="#-architecture"><strong>🏗 Architecture</strong></a> ·
+  <a href="#-quick-start"><strong>🚀 Quick Start</strong></a> ·
+  <a href="#-deploy-on-vercel"><strong>▲ Deploy</strong></a> ·
+  <a href="#-api-reference"><strong>📡 API</strong></a> ·
+  <a href="#-security"><strong>🛡 Security</strong></a>
+</p>
+
+</div>
 
 ---
 
-## Features
+## ✨ Overview
 
-- **Real AI Responses** via OpenRouter's OpenAI-compatible Chat Completions API (`POST https://openrouter.ai/api/v1/chat/completions`) using the configurable `AI_MODEL` (`openrouter/free`).
-- **Interactive 3D Neural Arc Core** rendered in hardware-accelerated WebGL with custom GLSL holographic Fresnel shaders, loading the real multi-material binary glTF 2.0 model (`frontend/assets/jarvis_core.glb` — 7 parts, 5,309 vertices, 7,760 triangles).
-  - Drag to orbit with smooth inertia damping.
-  - Click to trigger a sonar energy pulse.
-  - Reacts live to AI states: `idle` (electric cyan), `thinking` (rapid violet vortex), `responding` (emerald wave), and `error` (amber/crimson alert).
-  - Expandable floating **3D Core HUD** toggle inside active chats.
-  - Graceful Canvas 2D fallback if WebGL is unavailable.
-- **Blender Source Script** (`blender/generate_jarvis_core.py`) to open, customize, animate, and re-export `jarvis_core.blend` and `jarvis_core.glb` directly in Blender 3.6+/4.x.
-- **Contextual Conversations** — preserves `user` and `assistant` turns so follow-up questions understand prior context.
-- **Local Chat History Persistence** — saves conversations and settings in browser `localStorage` across refreshes (grouped by Today / Yesterday / Earlier, searchable, deletable, and JSON exportable).
-  > *Note:* This is local browser persistence, not permanent server-side AI memory.
-- **XSS-Safe Markdown & Code Blocks** — escapes all raw HTML before parsing headings, lists, tables, blockquotes, links, inline code, and fenced code blocks with syntax highlighting + Copy Code buttons.
-- **Security Hardened** — server-side `OPENROUTER_API_KEY`, Helmet CSP headers, restricted CORS, rate limiting, strict request validation, message size limits, safe error mapping (401/402/403/404/429/500/502/503/504), and AbortController timeouts.
-- **Responsive Dark-Mode UI** — obsidian-navy glassmorphism, electric cyan & neural violet accents, smooth sidebar drawer for mobile/tablet, keyboard shortcuts (`Ctrl+K` for new chat, `Enter` to send, `Shift+Enter` for newline), and `prefers-reduced-motion` support.
+**JARVIS AI** is a futuristic, production-ready full-stack AI chatbot combining a **real binary glTF 2.0 (`.glb`) 3D Neural Arc Core**, **custom GLSL holographic shaders**, a **zero-framework Vanilla ES6+ UI**, and a **hardened Express + Vercel Serverless backend** powered by **OpenRouter Free (`openrouter/free`)**.
+
+No React. No mock responses. No exposed API keys.
 
 ---
 
-## Technology Stack
+## 🌀 Interactive 3D Neural Arc Core
 
-| Layer | Technology |
+<div align="center">
+  <img src="assets/readme/jarvis-3d-states.svg" alt="JARVIS AI 3D Neural Core Live States: Idle, Thinking, Responding, Alert" width="100%" />
+</div>
+
+The centerpiece of JARVIS AI is [`frontend/assets/jarvis_core.glb`](frontend/assets/jarvis_core.glb) — rendered at 60 FPS by our **zero-dependency WebGL engine** ([`frontend/js/core3d.js`](frontend/js/core3d.js)) with custom GLSL Fresnel rim lighting, PBR specular shading, drag-to-orbit inertia, click sonar waves, and a floating HUD monitor inside active chats.
+
+### 3D Model Specifications
+
+| Metric | Value |
 |---|---|
-| Frontend | HTML5, CSS3, Vanilla JavaScript (ES6+ Modules) |
-| 3D Graphics | WebGL + Custom GLSL Shaders + Binary glTF 2.0 (`.glb`) |
-| 3D Authoring | Blender Python (`bpy`) script + Node.js procedural `.glb` builder |
-| Backend | Node.js, Express.js, dotenv, cors, helmet, express-rate-limit |
-| AI Provider | OpenRouter (`https://openrouter.ai/api/v1/chat/completions`) |
-| AI Model | `openrouter/free` (configurable via `AI_MODEL` in `backend/.env`) |
-| Storage | Browser `localStorage` |
+| Format | **glTF 2.0 Binary (`.glb`)** · `175.4 KB` |
+| Geometry | **7 independently animated parts** · **5,309 vertices** · **7,760 triangles** |
+| Materials | **5 PBR metallic-roughness + emissive materials** |
+| Core Components | `inner_plasma_core`, `energy_lattice`, `gyro_ring_primary`, `gyro_ring_secondary`, `gyro_ring_outer`, `capacitor_blades`, `satellite_nodes` |
+| Fallback Renderer | Automatic **HTML5 Canvas 2D** 3D-projection fallback if WebGL is unavailable |
+| Accessibility | Full `prefers-reduced-motion` support |
+
+### Regenerate or Customize the 3D Model
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Option A — Procedural Node.js Builder** *(No Blender needed)*
+```bash
+node blender/build_jarvis_glb.mjs
+```
+Rebuilds `frontend/assets/jarvis_core.glb` instantly with exact PBR materials and node names.
+
+</td>
+<td width="50%" valign="top">
+
+**Option B — Full Blender 3.6+/4.x Pipeline**
+```bash
+blender --background --python blender/generate_jarvis_core.py
+```
+Generates `blender/jarvis_core.blend` (lighting, camera, 240-frame spin keyframes) and exports `frontend/assets/jarvis_core.glb`.
+
+</td>
+</tr>
+</table>
 
 ---
 
-## Folder Structure
+## 🎯 Features
+
+| Category | Highlights |
+|---|---|
+| **🧠 Live AI Engine** | Real contextual responses via **OpenRouter Free (`openrouter/free`)** — configurable with any OpenRouter model via `AI_MODEL` |
+| **🎨 Futuristic UI** | Deep obsidian-navy glassmorphism, vibrant cyan/violet/magenta accents, ambient neural starfield, smooth typewriter reveal, micro-interactions |
+| **🌀 3D Graphics** | Interactive WebGL `.glb` arc core, drag-to-orbit inertia, click sonar ripples, live state color morphing, toggleable floating 3D HUD |
+| **💬 Smart Chat** | Multi-turn context awareness, search & date-grouped history (`Today` / `Yesterday` / `Earlier`), regenerate/retry, copy response, JSON export |
+| **📝 Rich Markdown** | **100% XSS-safe** parser (escapes raw HTML first) with headings, tables, blockquotes, collapsible `<think>` reasoning, syntax-highlighted code blocks + Copy Code button |
+| **📱 Responsive** | Fluid desktop, tablet, and mobile drawer layout with keyboard shortcuts (`Ctrl+K` new chat · `Enter` send · `Shift+Enter` newline) |
+| **💾 Local Storage** | Conversations and settings persist in browser `localStorage` *(local browser persistence, not permanent server-side memory)* |
+
+---
+
+## 🏗 Architecture
+
+<div align="center">
+  <img src="assets/readme/jarvis-architecture.svg" alt="JARVIS AI End-to-End Secure Request Pipeline" width="100%" />
+</div>
+
+### Project Structure
 
 ```text
 Ai-jarviss/
-├── frontend/
-│   ├── index.html               # App shell, welcome screen, chat viewport, modals
-│   ├── css/
-│   │   ├── style.css            # Design system tokens, glassmorphism, layout, markdown
-│   │   ├── animations.css       # Keyframes, sonar waves, micro-interactions, reduced motion
-│   │   └── responsive.css       # Tablet & mobile breakpoints and drawer styles
-│   ├── js/
-│   │   ├── app.js               # Bootstrap, events, keyboard shortcuts, HUD toggle
-│   │   ├── chat.js              # Conversation lifecycle, context window, typewriter reveal
-│   │   ├── api.js               # Express REST API client (never calls Hugging Face directly)
-│   │   ├── storage.js           # Safe localStorage persistence layer
-│   │   ├── ui.js                # DOM builders, history grouping, modals, toasts
-│   │   ├── markdown.js          # XSS-safe markdown renderer & syntax highlighter
-│   │   └── core3d.js            # Zero-dependency WebGL .glb renderer & ambient particles
-│   └── assets/
-│       └── jarvis_core.glb      # 3D JARVIS Neural Arc Core (glTF 2.0 binary)
-│
+├── api/
+│   └── index.js                 # Vercel Serverless Function entrypoint (exports Express app)
+├── assets/
+│   └── readme/                  # Animated 3D SVG visuals for README showcase
+│       ├── jarvis-hero-banner.svg
+│       ├── jarvis-3d-states.svg
+│       └── jarvis-architecture.svg
 ├── blender/
-│   ├── generate_jarvis_core.py  # Blender 3.6+/4.x script to build & export .blend + .glb
-│   └── build_jarvis_glb.mjs     # Procedural Node.js glTF 2.0 generator (no Blender required)
-│
+│   ├── generate_jarvis_core.py  # Blender 3.6+/4.x Python script (.blend + .glb export)
+│   └── build_jarvis_glb.mjs     # Procedural Node.js glTF 2.0 binary generator
+├── frontend/
+│   ├── index.html               # App shell, welcome stage, chat viewport & modals
+│   ├── css/
+│   │   ├── style.css            # Design system tokens, glassmorphism & markdown styles
+│   │   ├── animations.css       # Keyframes, sonar waves & reduced-motion rules
+│   │   └── responsive.css       # Mobile drawer & tablet breakpoints
+│   ├── js/
+│   │   ├── app.js               # Bootstrap, events, HUD toggle & shortcuts
+│   │   ├── chat.js              # Conversation state, context window & typewriter reveal
+│   │   ├── api.js               # Express REST client (auto-detects local / Vercel origin)
+│   │   ├── storage.js           # Safe localStorage persistence helpers
+│   │   ├── ui.js                # DOM rendering, history grouping, modals & toasts
+│   │   ├── markdown.js          # XSS-safe markdown renderer & code highlighter
+│   │   └── core3d.js            # Zero-dependency WebGL GLB renderer & ambient particles
+│   └── assets/
+│       └── jarvis_core.glb      # Real 3D Neural Arc Core (glTF 2.0 binary)
 ├── backend/
 │   ├── config/
-│   │   └── huggingface.js       # Secure InferenceClient initialization & env loading
+│   │   └── huggingface.js       # Env loader & active model/key status helpers
 │   ├── controllers/
 │   │   └── chatController.js    # POST /api/chat & GET /api/health handlers
 │   ├── routes/
 │   │   └── chatRoutes.js        # Express router definitions
 │   ├── services/
-│   │   └── aiService.js         # Hosted DeepSeek inference call & error mapping
+│   │   └── aiService.js         # OpenRouter Chat Completions API & error mapping
 │   ├── middleware/
-│   │   └── errorHandler.js      # Safe JSON 404 / global error handler
+│   │   └── errorHandler.js      # Safe JSON 404 & global error handler
 │   ├── utils/
-│   │   └── validators.js        # Request body, role, length & temperature validation
-│   ├── server.js                # Express app, Helmet CSP, CORS, rate limiter, static hosting
+│   │   └── validators.js        # Role, payload, length & temperature validation
+│   ├── server.js                # Express app (local server + Vercel export)
 │   ├── package.json
 │   └── .env.example
-│
-├── .gitignore
+├── package.json                 # Root Vercel/Node config (ESM, Node >= 22)
+├── vercel.json                  # Vercel CDN outputDirectory, /api rewrite & GLB headers
+├── .gitignore                   # Protects .env, node_modules, .vercel & Blender backups
 └── README.md
 ```
 
 ---
 
-## Prerequisites
+## 🚀 Quick Start
 
-- **Node.js 18+** (includes `npm`) — check with:
-  ```bash
-  node -v
-  npm -v
-  ```
-- A free or paid **Hugging Face account** with a Fine-grained Access Token.
-- *(Optional)* **Blender 3.6+** if you want to edit the 3D core model visually in Blender.
+### Prerequisites
+- **Node.js 22+** (18+ works locally) — verify with `node -v && npm -v`
+- A free **OpenRouter API key** from https://openrouter.ai/keys
 
----
-
-## Quick Start (Beginner-Friendly)
-
-### 1. Create Your OpenRouter API Key
-
-1. Sign in at https://openrouter.ai/keys
-2. Click **Create Key**.
-3. Copy the generated key (starts with `sk-or-v1-...`). Keep it secret — never put it in frontend code or commit it to Git!
-
-### 2. Configure Environment Variables
-
-Copy `backend/.env.example` to `backend/.env`:
+### 1. Configure Environment Variables
 
 **Windows (PowerShell):**
 ```powershell
@@ -121,7 +181,7 @@ Copy-Item backend\.env.example backend\.env
 cp backend/.env.example backend/.env
 ```
 
-Open `backend/.env` and paste your key:
+Edit `backend/.env` and add your OpenRouter key:
 ```env
 OPENROUTER_API_KEY=sk-or-v1-your_real_key_here
 AI_MODEL=openrouter/free
@@ -132,57 +192,52 @@ ALLOWED_ORIGINS=http://localhost:5000,http://127.0.0.1:5000,http://localhost:550
 AI_TIMEOUT_MS=45000
 ```
 
-> You can switch models anytime by changing `AI_MODEL` in `backend/.env` and restarting the server. Your laptop does **not** download any AI model locally.
+> Switch models anytime by changing `AI_MODEL` (e.g., `openrouter/free`, `qwen/qwen3-coder:free`, `meta-llama/llama-3.3-70b-instruct:free`) and restarting.
 
-### 3. Install Backend Dependencies
+### 2. Install & Run
 
 ```bash
 cd backend
 npm install
-```
-
-### 4. Start JARVIS AI
-
-```bash
 npm start
 ```
 
-Or auto-restart while editing:
+Or run with auto-reload from the project root:
 ```bash
 npm run dev
 ```
 
-Open your browser at:
-```text
-http://localhost:5000
-```
-
-The Express server automatically serves both the REST API (`/api/*`) and the frontend UI from `frontend/`.
-
-*(Optional)* If you prefer serving `frontend/index.html` separately using VS Code Live Server on port `5500`, `api.js` automatically detects that and sends requests to `http://localhost:5000/api`.
+Open **http://localhost:5000** in your browser.
 
 ---
 
-## Regenerating the 3D Model
+## ▲ Deploy on Vercel
 
-### Option A — Procedural Node.js Builder (Already Generated)
-```bash
-node blender/build_jarvis_glb.mjs
-```
-Outputs `frontend/assets/jarvis_core.glb` matching the exact node names and PBR materials expected by `frontend/js/core3d.js`.
+This repository is pre-configured for one-click Vercel deployment using [`vercel.json`](vercel.json), [`api/index.js`](api/index.js), and root [`package.json`](package.json).
 
-### Option B — Full Blender Pipeline (When Blender Is Installed)
-```bash
-blender --background --python blender/generate_jarvis_core.py
-```
-Creates `blender/jarvis_core.blend` (with lighting, camera, materials, and seamless 240-frame spin keyframes) and overwrites `frontend/assets/jarvis_core.glb`. Refresh the browser to view your custom Blender model!
+1. Push this project to GitHub (make sure `backend/.env` is **not** committed — it's ignored by `.gitignore`).
+2. Import the repository in **Vercel Dashboard**.
+3. Keep the defaults:
+   - **Framework Preset:** `Other`
+   - **Root Directory:** `./`
+   - **Build Command:** *(leave empty)*
+4. Add **Environment Variables** in **Project Settings → Environment Variables**:
+
+   | Name | Value | Required |
+   |---|---|---|
+   | `OPENROUTER_API_KEY` | Your `sk-or-v1-...` key | **Yes** |
+   | `AI_MODEL` | `openrouter/free` | **Yes** |
+   | `APP_NAME` | `JARVIS AI` | Optional |
+   | `APP_URL` | `https://your-domain.vercel.app` | Optional *(custom domains)* |
+
+5. Click **Deploy** — Vercel serves `frontend/` (including `jarvis_core.glb` with `model/gltf-binary` MIME header) globally from the CDN and routes `/api/*` to the Express Serverless Function (`maxDuration: 60s`).
 
 ---
 
-## API Documentation
+## 📡 API Reference
 
 ### `GET /api/health`
-Returns server status and whether `OPENROUTER_API_KEY` is configured (never exposes the key).
+Safe health check revealing server status and model configuration (never leaks secrets).
 
 ```json
 {
@@ -203,7 +258,7 @@ Returns server status and whether `OPENROUTER_API_KEY` is configured (never expo
 ```json
 {
   "messages": [
-    { "role": "user", "content": "What is JavaScript?" }
+    { "role": "user", "content": "Explain HTML in one crisp sentence." }
   ],
   "temperature": 0.7
 }
@@ -215,8 +270,8 @@ Returns server status and whether `OPENROUTER_API_KEY` is configured (never expo
   "success": true,
   "data": {
     "role": "assistant",
-    "content": "JavaScript is a programming language...",
-    "model": "deepseek-ai/DeepSeek-V4.1-Flash"
+    "content": "HTML is the foundational markup language used to structure content on the web.",
+    "model": "nvidia/nemotron-3.5-lightning:free"
   }
 }
 ```
@@ -231,47 +286,50 @@ Returns server status and whether `OPENROUTER_API_KEY` is configured (never expo
 }
 ```
 
----
+### Quick Test Commands
 
-## Testing Checklist
-
-Check server health (PowerShell):
 ```powershell
+# Health check
 Invoke-RestMethod http://localhost:5000/api/health
-```
 
-Check validation (empty messages should return `400`):
-```powershell
+# Validation check (expects HTTP 400)
 curl.exe -i -X POST http://localhost:5000/api/chat -H "Content-Type: application/json" -d "{\"messages\":[]}"
-```
 
-Send a real AI question (requires valid `HF_TOKEN` in `backend/.env`):
-```powershell
-curl.exe -i -X POST http://localhost:5000/api/chat -H "Content-Type: application/json" -d "{\"messages\":[{\"role\":\"user\",\"content\":\"Explain HTML in two sentences.\"}]}"
+# Live AI test
+curl.exe -i -X POST http://localhost:5000/api/chat -H "Content-Type: application/json" -d "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello JARVIS, what is CSS?\"}]}"
 ```
 
 ---
 
-## Common Errors & Solutions
+## 🛡 Security
 
-| Issue | Solution |
+- **Zero Exposed Secrets** — `OPENROUTER_API_KEY` stays strictly on the server and is redacted from error logs.
+- **Helmet CSP & Security Headers** — `script-src 'self'`, strict `connect-src`, `frame-ancestors 'none'`.
+- **Controlled CORS** — allows local dev origins, `VERCEL_URL`, `VERCEL_PROJECT_PRODUCTION_URL`, and `*.vercel.app`; rejects untrusted origins with `403`.
+- **Rate Limiting & Payload Caps** — `30 req/min` on `/api/chat`, `256kb` JSON body limit, message count/length validation.
+- **Prompt Injection Defense** — client-supplied `system` roles are rejected; the server owns the system prompt.
+- **XSS-Safe Rendering** — all AI-generated markdown is HTML-escaped prior to formatting; raw HTML is never trusted.
+
+---
+
+## 🛠 Troubleshooting
+
+| Error | Fix |
 |---|---|
-| `OPENROUTER_API_KEY is missing` | Copy `backend/.env.example` to `backend/.env`, add your real `sk-or-v1-...` key, and restart `npm start`. |
-| `401 Unauthorized` | Your OpenRouter API key is invalid or revoked. Generate a fresh key at https://openrouter.ai/keys. |
-| `402 Credits required` | Check your OpenRouter balance or ensure `AI_MODEL=openrouter/free`. |
-| `404 Model unavailable` | Verify `AI_MODEL` exists on OpenRouter (e.g., `openrouter/free`). |
-| `429 Rate limit reached` | Wait a minute before sending more prompts, as free models share rate limits. |
-| `500 / 502 / 503 Unavailable` | OpenRouter upstream provider is temporarily busy; retry your message. |
-| `Cannot reach backend server` | Confirm `node server.js` is running on port `5000` and no firewall blocks localhost. |
-| `3D Core looks flat` | WebGL may be disabled in your browser hardware acceleration settings; JARVIS automatically falls back to Canvas 2D mode. |
+| `OPENROUTER_API_KEY is missing` | Add your real key to `backend/.env` locally or Vercel Environment Variables in production. |
+| `401 Unauthorized` | Invalid or revoked OpenRouter key — generate a fresh one at https://openrouter.ai/keys. |
+| `402 Credits required` | Check OpenRouter balance or set `AI_MODEL=openrouter/free`. |
+| `403 CORS rejected` | Add your custom domain to `APP_URL` or `ALLOWED_ORIGINS` and redeploy. |
+| `404 Model unavailable` | Confirm `AI_MODEL` exists on OpenRouter (default: `openrouter/free`). |
+| `429 Rate limit reached` | Wait briefly before retrying — free models share rate limits. |
+| `3D Core appears flat` | Enable hardware acceleration in your browser; JARVIS falls back cleanly to Canvas 2D. |
 
 ---
 
-## Security Notes
+<div align="center">
 
-- Never commit `backend/.env` (already excluded in `.gitignore`).
-- `OPENROUTER_API_KEY` is read exclusively inside the Node.js backend (`backend/services/aiService.js` and `backend/config/huggingface.js`).
-- All AI-generated markdown is HTML-escaped prior to rendering to prevent XSS/script injection.
-- Client-supplied `system` roles are rejected; only the server controls the system prompt.
-#   A I - c h a t b o t  
- 
+Built with precision, clean code, and glowing shaders.
+
+**⚡ JARVIS AI — Ready for Local Dev & Vercel Production ⚡**
+
+</div>

@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 220" width="1200" height="220" role="img" aria-label="JARVIS AI Full-Stack Architecture Pipeline">
+  <defs>
+    <linearGradient id="archBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#050816" />
+      <stop offset="100%" stop-color="#110929" />
+    </linearGradient>
+    <linearGradient id="flowLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00f5ff" />
+      <stop offset="50%" stop-color="#a855f7" />
+      <stop offset="100%" stop-color="#10f9b2" />
+    </linearGradient>
+    <filter id="pGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="4" result="b" />
+      <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+    </filter>
+  </defs>
+
+  <rect x="2" y="2" width="1196" height="216" rx="20" fill="url(#archBg)" stroke="#a855f7" stroke-opacity="0.3" stroke-width="1.5" />
+  <text x="600" y="34" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="600" letter-spacing="2.6">END-TO-END SECURE REQUEST PIPELINE</text>
+
+  <!-- Connecting rail -->
+  <line x1="150" y1="116" x2="1050" y2="116" stroke="url(#flowLine)" stroke-width="3" stroke-opacity="0.45" />
+  <line x1="150" y1="116" x2="1050" y2="116" stroke="#ffffff" stroke-width="2" stroke-dasharray="10 22" stroke-opacity="0.65">
+    <animate attributeName="stroke-dashoffset" from="0" to="-64" dur="1.4s" repeatCount="indefinite" />
+  </line>
+
+  <!-- Travelling energy packet -->
+  <circle cy="116" r="6" fill="#00f5ff" filter="url(#pGlow)">
+    <animate attributeName="cx" values="150;1050;150" dur="5.2s" repeatCount="indefinite" />
+    <animate attributeName="fill" values="#00f5ff;#ec4899;#10f9b2;#00f5ff" dur="5.2s" repeatCount="indefinite" />
+  </circle>
+
+  <!-- Node 1: Frontend -->
+  <g transform="translate(150, 116)">
+    <rect x="-108" y="-52" width="216" height="104" rx="14" fill="#071327" stroke="#00f5ff" stroke-opacity="0.7" stroke-width="1.8" />
+    <text x="0" y="-18" text-anchor="middle" fill="#00f5ff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" letter-spacing="1.2">01 · FRONTEND CDN</text>
+    <text x="0" y="8" text-anchor="middle" fill="#f1f5f9" font-family="'Inter', sans-serif" font-size="14" font-weight="700">Vanilla ES6+ &amp; WebGL</text>
+    <text x="0" y="30" text-anchor="middle" fill="#94a3b8" font-family="'Inter', sans-serif" font-size="11.5">jarvis_core.glb · localStorage</text>
+  </g>
+
+  <!-- Node 2: Express / Vercel -->
+  <g transform="translate(450, 116)">
+    <rect x="-108" y="-52" width="216" height="104" rx="14" fill="#0c102b" stroke="#60a5fa" stroke-opacity="0.7" stroke-width="1.8" />
+    <text x="0" y="-18" text-anchor="middle" fill="#60a5fa" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" letter-spacing="1.2">02 · EXPRESS / VERCEL</text>
+    <text x="0" y="8" text-anchor="middle" fill="#f1f5f9" font-family="'Inter', sans-serif" font-size="14" font-weight="700">POST /api/chat</text>
+    <text x="0" y="30" text-anchor="middle" fill="#94a3b8" font-family="'Inter', sans-serif" font-size="11.5">Helmet · CORS · Rate Limit</text>
+  </g>
+
+  <!-- Node 3: Secure Env -->
+  <g transform="translate(750, 116)">
+    <rect x="-108" y="-52" width="216" height="104" rx="14" fill="#180d30" stroke="#a855f7" stroke-opacity="0.75" stroke-width="1.8" />
+    <text x="0" y="-18" text-anchor="middle" fill="#e879f9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" letter-spacing="1.2">03 · SERVER SECRETS</text>
+    <text x="0" y="8" text-anchor="middle" fill="#f1f5f9" font-family="'Inter', sans-serif" font-size="14" font-weight="700">OPENROUTER_API_KEY</text>
+    <text x="0" y="30" text-anchor="middle" fill="#94a3b8" font-family="'Inter', sans-serif" font-size="11.5">Never exposed to browser</text>
+  </g>
+
+  <!-- Node 4: OpenRouter Free -->
+  <g transform="translate(1050, 116)">
+    <rect x="-108" y="-52" width="216" height="104" rx="14" fill="#071e1a" stroke="#10f9b2" stroke-opacity="0.75" stroke-width="1.8" />
+    <text x="0" y="-18" text-anchor="middle" fill="#10f9b2" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" letter-spacing="1.2">04 · LIVE AI MODEL</text>
+    <text x="0" y="8" text-anchor="middle" fill="#f1f5f9" font-family="'Inter', sans-serif" font-size="14" font-weight="700">openrouter/free</text>
+    <text x="0" y="30" text-anchor="middle" fill="#94a3b8" font-family="'Inter', sans-serif" font-size="11.5">Context-aware replies</text>
+  </g>
+
+  <text x="600" y="196" text-anchor="middle" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" letter-spacing="1">
+    JSON CONTRACT: { success: true, data: { role: "assistant", content, model } }  ·  XSS-SAFE MARKDOWN RENDERING
+  </text>
+</svg>
