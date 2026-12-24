@@ -1,0 +1,384 @@
+/**
+ * UI Rendering & Feedback Helpers
+ * -------------------------------
+ * Handles DOM creation, sidebar grouping, modals, toasts, and state badges.
+ */
+
+import { renderMarkdown, escapeHtml } from "./markdown.js";
+
+const AI_ICON_SVG = `
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+    <circle cx="12" cy="12" r="4" />
+    <circle cx="12" cy="12" r="9" stroke-dasharray="4 3" />
+  </svg>
+`;
+
+const COPY_SVG = `
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15V5a2 2 0 0 1 2-2h10" />
+  </svg>
+`;
+
+const REGEN_SVG = `
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5" />
+  </svg>
+`;
+
+const CHAT_SVG = `
+  <svg class="history-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" />
+  </svg>
+`;
+
+const TRASH_SVG = `
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3 6h18M19 6l-1 14H6L5 6M9 6V4h6v2" />
+  </svg>
+`;
+
+export function formatTime(isoString) {
+  const date = isoString ? new Date(isoString) : new Date();
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function getDateGroupLabel(isoString) {
+  const date = new Date(isoString);
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 86400000;
+  const ts = date.getTime();
+  if (ts >= startOfToday) return "Today";
+  if (ts >= startOfYesterday) return "Yesterday";
+  return "Earlier";
+}
+
+export function showToast(message, type = "info") {
+  const stack = document.getElementById("toast-stack");
+  if (!stack) return;
+
+  const toast = document.createElement("div");
+  toast.className = `toast ${type !== "info" ? `toast--${type}` : ""}`;
+  toast.textContent = message;
+  stack.appendChild(toast);
+
+  setTimeout(() => {
+    toast.classList.add("is-leaving");
+    setTimeout(() => toast.remove(), 240);
+  }, 2800);
+}
+
+export async function copyToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
+}
+
+export function setCoreVisualState(state, cores = []) {
+  const miniOrb = document.getElementById("mini-orb");
+  const coreStage = document.getElementById("core-stage");
+  const hudLabel = document.getElementById("hud-state-label");
+  const telemetryStatus = document.getElementById("telemetry-status");
+
+  if (miniOrb) miniOrb.dataset.state = state;
+  if (coreStage) coreStage.dataset.state = state;
+  if (hudLabel) hudLabel.textContent = state.toUpperCase();
+  if (telemetryStatus) {
+    telemetryStatus.textContent =
+      state === "thinking" ? "PROCESSING" : state === "responding" ? "STREAMING" : state === "error" ? "ALERT" : "ONLINE";
+  }
+
+  cores.forEach((core) => core?.setState(state));
+}
+
+export function triggerSonarRipple() {
+  const stage = document.getElementById("core-stage");
+  if (!stage) return;
+  const ripple = document.createElement("span");
+  ripple.className = "sonar-ripple";
+  stage.appendChild(ripple);
+  setTimeout(() => ripple.remove(), 1000);
+}
+
+export function updateServerStatusUI(health) {
+  const sidebarDot = document.getElementById("sidebar-status-dot");
+  const headerDot = document.getElementById("header-status-dot");
+  const sidebarText = document.getElementById("sidebar-status-text");
+  const modelText = document.getElementById("model-badge-text");
+  const telemetryModel = document.getElementById("telemetry-model");
+  const banner = document.getElementById("system-banner");
+  const bannerText = document.getElementById("system-banner-text");
+  const settingsInfo = document.getElementById("settings-server-info");
+
+  const setDot = (dot, mode) => {
+    if (!dot) return;
+    dot.className = `status-dot status-dot--${mode}`;
+  };
+
+  if (!health.ok) {
+    setDot(sidebarDot, "offline");
+    setDot(headerDot, "offline");
+    if (sidebarText) sidebarText.textContent = "Backend offline";
+    if (banner && bannerText) {
+      banner.hidden = false;
+      bannerText.textContent = health.error || "Cannot reach Express backend on port 5000.";
+    }
+    if (settingsInfo) settingsInfo.textContent = "Offline — start the server with npm start in backend/.";
+    return;
+  }
+
+  const shortModel = (health.model || "DeepSeek-V4.1-Flash").split("/").pop();
+  if (modelText) modelText.textContent = shortModel;
+  if (telemetryModel) telemetryModel.textContent = shortModel.toUpperCase().slice(0, 14);
+
+  if (health.configured) {
+    setDot(sidebarDot, "online");
+    setDot(headerDot, "online");
+    if (sidebarText) sidebarText.textContent = "AI Connected";
+    if (banner) banner.hidden = true;
+    if (settingsInfo) settingsInfo.textContent = `Connected · ${health.model}`;
+  } else {
+    setDot(sidebarDot, "warning");
+    setDot(headerDot, "warning");
+    if (sidebarText) sidebarText.textContent = "HF_TOKEN not set";
+    if (banner && bannerText) {
+      banner.hidden = false;
+      bannerText.textContent =
+        "Server is running, but HF_TOKEN is not configured yet. Add your Hugging Face token to backend/.env and restart.";
+    }
+    if (settingsInfo) settingsInfo.textContent = "Server online · Add HF_TOKEN in backend/.env";
+  }
+}
+
+export function renderHistoryList(conversations, activeId, searchQuery, callbacks) {
+  const container = document.getElementById("history-list");
+  if (!container) return;
+
+  const query = searchQuery.trim().toLowerCase();
+  const filtered = query
+    ? conversations.filter((c) => {
+        if (c.title.toLowerCase().includes(query)) return true;
+        return c.messages.some((m) => m.content.toLowerCase().includes(query));
+      })
+    : conversations;
+
+  container.innerHTML = "";
+
+  if (filtered.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "history-empty";
+    empty.textContent = query ? "No matching conversations." : "Your conversations will appear here.";
+    container.appendChild(empty);
+    return;
+  }
+
+  const groups = { Today: [], Yesterday: [], Earlier: [] };
+  filtered.forEach((conv) => {
+    const label = getDateGroupLabel(conv.updatedAt || conv.createdAt);
+    groups[label].push(conv);
+  });
+
+  Object.entries(groups).forEach(([label, items]) => {
+    if (items.length === 0) return;
+
+    const groupEl = document.createElement("div");
+    groupEl.className = "history-group";
+
+    const heading = document.createElement("div");
+    heading.className = "history-group__label";
+    heading.textContent = label;
+    groupEl.appendChild(heading);
+
+    items.forEach((conv) => {
+      const item = document.createElement("div");
+      item.className = `history-item ${conv.id === activeId ? "is-active" : ""}`;
+      item.tabIndex = 0;
+      item.setAttribute("role", "button");
+      item.setAttribute("aria-label", `Open conversation: ${conv.title}`);
+      item.innerHTML = `
+        ${CHAT_SVG}
+        <span class="history-item__title">${escapeHtml(conv.title)}</span>
+        <button class="history-item__delete" type="button" aria-label="Delete conversation" title="Delete conversation">
+          ${TRASH_SVG}
+        </button>
+      `;
+
+      const openConv = () => callbacks.onSelect(conv.id);
+      item.addEventListener("click", (e) => {
+        if (e.target.closest(".history-item__delete")) return;
+        openConv();
+      });
+      item.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openConv();
+        }
+      });
+
+      const delBtn = item.querySelector(".history-item__delete");
+      delBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        callbacks.onDelete(conv.id);
+      });
+
+      groupEl.appendChild(item);
+    });
+
+    container.appendChild(groupEl);
+  });
+}
+
+/**
+ * Create a single message row DOM element.
+ */
+export function createMessageElement(message, options = {}) {
+  const row = document.createElement("article");
+  row.className = `message-row message-row--${message.role} ${message.isError ? "message-row--error" : ""}`;
+  row.dataset.messageId = message.id || "";
+
+  const avatar = document.createElement("div");
+  avatar.className = `message-avatar ${message.role === "user" ? "message-avatar--user" : "message-avatar--ai"}`;
+  if (message.role === "user") {
+    avatar.textContent = "U";
+  } else {
+    avatar.innerHTML = AI_ICON_SVG;
+  }
+
+  const wrap = document.createElement("div");
+  wrap.className = "message-content-wrap";
+
+  const bubble = document.createElement("div");
+  bubble.className = `message-bubble ${message.role === "assistant" && !message.isError ? "markdown-body" : ""}`;
+
+  if (message.role === "user" || message.isError) {
+    bubble.textContent = message.content;
+  } else {
+    if (message.reasoning) {
+      const details = document.createElement("details");
+      details.className = "reasoning-box";
+      const summary = document.createElement("summary");
+      summary.textContent = "Reasoning process";
+      const content = document.createElement("div");
+      content.className = "reasoning-box__content";
+      content.textContent = message.reasoning;
+      details.append(summary, content);
+      bubble.appendChild(details);
+    }
+
+    const mdContainer = document.createElement("div");
+    mdContainer.className = "md-content";
+    mdContainer.innerHTML = renderMarkdown(message.content);
+    bubble.appendChild(mdContainer);
+  }
+
+  const meta = document.createElement("div");
+  meta.className = "message-meta";
+
+  const timeEl = document.createElement("span");
+  timeEl.textContent = formatTime(message.timestamp);
+  meta.appendChild(timeEl);
+
+  if (message.role === "assistant") {
+    const actions = document.createElement("div");
+    actions.className = "message-actions";
+
+    if (!message.isError) {
+      const copyBtn = document.createElement("button");
+      copyBtn.className = "msg-action-btn";
+      copyBtn.type = "button";
+      copyBtn.innerHTML = `${COPY_SVG}<span>Copy</span>`;
+      copyBtn.addEventListener("click", async () => {
+        const ok = await copyToClipboard(message.content);
+        if (ok) {
+          copyBtn.classList.add("is-done");
+          copyBtn.querySelector("span").textContent = "Copied";
+          showToast("Response copied to clipboard.", "success");
+          setTimeout(() => {
+            copyBtn.classList.remove("is-done");
+            copyBtn.querySelector("span").textContent = "Copy";
+          }, 1800);
+        }
+      });
+      actions.appendChild(copyBtn);
+    }
+
+    if (options.isLastAssistant && options.onRegenerate) {
+      const regenBtn = document.createElement("button");
+      regenBtn.className = "msg-action-btn";
+      regenBtn.type = "button";
+      regenBtn.innerHTML = `${REGEN_SVG}<span>${message.isError ? "Retry" : "Regenerate"}</span>`;
+      regenBtn.addEventListener("click", () => options.onRegenerate());
+      actions.appendChild(regenBtn);
+    }
+
+    meta.appendChild(actions);
+  }
+
+  wrap.append(bubble, meta);
+  row.append(avatar, wrap);
+  return row;
+}
+
+/**
+ * Custom glassmorphic confirmation dialog (replaces window.confirm).
+ */
+export function askConfirm(title, message, confirmLabel = "Confirm") {
+  return new Promise((resolve) => {
+    const modal = document.getElementById("confirm-modal");
+    const titleEl = document.getElementById("confirm-title");
+    const msgEl = document.getElementById("confirm-message");
+    const acceptBtn = document.getElementById("confirm-accept-btn");
+    const cancelBtn = document.getElementById("confirm-cancel-btn");
+    const closeBtn = document.getElementById("confirm-close-btn");
+
+    if (!modal) return resolve(false);
+    titleEl.textContent = title;
+    msgEl.textContent = message;
+    acceptBtn.textContent = confirmLabel;
+    modal.hidden = false;
+
+    const finish = (result) => {
+      modal.hidden = true;
+      acceptBtn.removeEventListener("click", onAccept);
+      cancelBtn.removeEventListener("click", onCancel);
+      closeBtn.removeEventListener("click", onCancel);
+      modal.removeEventListener("click", onBackdrop);
+      document.removeEventListener("keydown", onKey);
+      resolve(result);
+    };
+
+    const onAccept = () => finish(true);
+    const onCancel = () => finish(false);
+    const onBackdrop = (e) => { if (e.target === modal) finish(false); };
+    const onKey = (e) => { if (e.key === "Escape") finish(false); };
+
+    acceptBtn.addEventListener("click", onAccept);
+    cancelBtn.addEventListener("click", onCancel);
+    closeBtn.addEventListener("click", onCancel);
+    modal.addEventListener("click", onBackdrop);
+    document.addEventListener("keydown", onKey);
+    acceptBtn.focus();
+  });
+}
+
+export function setSidebarOpen(isOpen) {
+  const sidebar = document.getElementById("sidebar");
+  const backdrop = document.getElementById("sidebar-backdrop");
+  const menuBtn = document.getElementById("menu-btn");
+  sidebar?.classList.toggle("is-open", isOpen);
+  backdrop?.classList.toggle("is-open", isOpen);
+  menuBtn?.setAttribute("aria-expanded", String(isOpen));
+}

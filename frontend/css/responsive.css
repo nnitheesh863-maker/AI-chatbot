@@ -1,0 +1,114 @@
+/* ==========================================================================
+   JARVIS AI — Responsive Layouts (Tablet & Mobile)
+   ========================================================================== */
+
+@media (max-width: 1024px) {
+  .topbar__title {
+    max-width: 220px;
+  }
+
+  .core-telemetry--tl { left: -12px; }
+  .core-telemetry--tr { right: -12px; }
+  .core-telemetry--bl { left: -12px; }
+  .core-telemetry--br { right: -12px; }
+}
+
+@media (max-width: 820px) {
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(300px, 86vw);
+    transform: translateX(-104%);
+    box-shadow: 0 0 60px rgba(0, 0, 0, 0.65);
+  }
+
+  .sidebar.is-open {
+    transform: translateX(0);
+  }
+
+  .sidebar__close-btn,
+  .topbar__menu-btn {
+    display: grid;
+  }
+
+  .topbar {
+    padding: 0 14px;
+  }
+
+  .topbar__badge {
+    display: none;
+  }
+
+  .pill-btn__label {
+    display: none;
+  }
+
+  .chat-viewport {
+    padding: 16px 14px 20px;
+  }
+
+  .composer-wrap {
+    padding: 8px 14px 14px;
+  }
+
+  .prompt-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .core-stage {
+    width: 220px;
+    height: 220px;
+  }
+
+  .core-telemetry {
+    display: none;
+  }
+
+  .message-content-wrap {
+    max-width: 90%;
+  }
+
+  .hud-float {
+    right: 14px;
+    width: 204px;
+  }
+
+  .hud-float__viewport {
+    height: 168px;
+  }
+
+  .system-banner {
+    margin: 10px 14px 0;
+    font-size: 12.5px;
+  }
+
+  .scroll-bottom-btn {
+    right: 16px;
+    bottom: 104px;
+  }
+}
+
+@media (max-width: 480px) {
+  .welcome-title {
+    font-size: 25px;
+  }
+
+  .welcome-subtitle {
+    font-size: 14px;
+  }
+
+  .composer-note {
+    font-size: 10.5px;
+  }
+
+  .message-bubble {
+    padding: 12px 14px;
+  }
+
+  .setting-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

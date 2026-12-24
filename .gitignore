@@ -1,0 +1,25 @@
+# Environment secrets
+.env
+backend/.env
+*.env.local
+
+# Dependencies
+node_modules/
+backend/node_modules/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Blender backups
+*.blend1
+*.blend2
+
+# Vercel local metadata
+.vercel/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
