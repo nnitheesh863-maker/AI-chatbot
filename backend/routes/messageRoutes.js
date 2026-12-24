@@ -67,7 +67,13 @@ router.post("/users/register", (req, res) => {
       error: { message: "Name must be between 2 and 30 characters with letters or numbers." },
     });
   }
-  return res.status(200).json({ success: true, data: { user: record } });
+  return res.status(200).json({
+    success: true,
+    data: {
+      user: record,
+      users: Array.from(users.values()).sort((a, b) => a.name.localeCompare(b.name)),
+    },
+  });
 });
 
 // GET /api/messages/inbox?user=<key> — return all threads & summaries for a user

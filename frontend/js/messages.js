@@ -1,10 +1,10 @@
 /**
  * Friend Direct Messages Controller
  * ---------------------------------
- * Enables 1-on-1 friend messaging between operators inside JARVIS AI.
- * Hybrid sync: uses Express `/api/messages` when available and persists
- * seamlessly in `localStorage` so threads stay visible across user switches
- * on the same device or offline.
+ * Enables instant 1-on-1 friend messaging inside JARVIS AI.
+ * - Live search/filter as you type a name
+ * - Click any entered user's name to open their shared chat thread immediately
+ * - Cross-tab instant sync via `storage` event + Express `/api/messages` sync
  */
 
 import { API_BASE } from "./api.js";
@@ -25,7 +25,9 @@ export class MessagesManager {
   constructor({ getCurrentUser }) {
     this.getCurrentUser = getCurrentUser;
     this.activeFriendKey = null;
+    this.searchText = "";
     this.pollTimer = null;
+    this.bgPollTimer = null;
     this.isOpen = false;
 
     this.modal = document.getElementById("messages-modal");
@@ -43,6 +45,7 @@ export class MessagesManager {
     this.backBtn = document.getElementById("dm-back-btn");
 
     this._bindEvents();
+    this._startBackgroundSync();
   }
 
   _bindEvents() {
@@ -55,25 +58,15 @@ export class MessagesManager {
       this.paneEl?.classList.remove("has-active-thread");
     });
 
+    // Live filter + quick-create row as user types a name
+    this.addFriendInput?.addEventListener("input", () => {
+      this.searchText = this.addFriendInput.value.trim();
+      this.renderFriends();
+    });
+
     this.addFriendForm?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const rawName = this.addFriendInput?.value.trim() || "";
-      const me = this.getCurrentUser();
-      if (!me) return;
-      const key = normalizeUserKey(rawName);
-      if (!key || rawName.length < 2) {
-        showToast("Enter a valid friend name (2+ characters).", "error");
-        return;
-      }
-      if (key === me.key) {
-        showToast("That's you! Enter a friend's name.", "error");
-        return;
-      }
-      const friend = registerLocalUser(rawName);
-      this.addFriendInput.value = "";
-      this._registerRemoteUser(friend.name);
-      this.selectFriend(friend.key);
-      showToast(`Opened chat with ${friend.name}.`, "success");
+      await this._openByTypedName(this.addFriendInput?.value.trim() || "");
     });
 
     this.inputEl?.addEventListener("input", () => {
@@ -86,15 +79,65 @@ export class MessagesManager {
       e.preventDefault();
       await this.sendDirectMessage();
     });
+
+    // Instant sync across multiple tabs in the same browser
+    window.addEventListener("storage", (e) => {
+      if (!e.key) return;
+      if (
+        e.key.includes("jarvis_ai_users_") ||
+        e.key.includes("jarvis_ai_direct_messages_")
+      ) {
+        this.updateUnreadBadge();
+        if (this.isOpen) {
+          this.renderFriends();
+          if (this.activeFriendKey) this.renderThread();
+        }
+      }
+    });
+  }
+
+  _startBackgroundSync() {
+    if (this.bgPollTimer) clearInterval(this.bgPollTimer);
+    this.bgPollTimer = setInterval(() => {
+      if (!this.isOpen && this.getCurrentUser()) {
+        this.syncFromServer();
+      }
+    }, 12000);
+  }
+
+  async _openByTypedName(rawName) {
+    const me = this.getCurrentUser();
+    if (!me) return;
+    const key = normalizeUserKey(rawName);
+    if (!key || rawName.length < 2) {
+      showToast("Enter a friend's name (at least 2 characters).", "error");
+      return;
+    }
+    if (key === me.key) {
+      showToast("That's you! Enter another person's name.", "error");
+      return;
+    }
+    const friend = registerLocalUser(rawName);
+    this.searchText = "";
+    if (this.addFriendInput) this.addFriendInput.value = "";
+    await this._registerRemoteUser(friend.name);
+    this.selectFriend(friend.key);
+    showToast(`Opened chat with ${friend.name}.`, "success");
   }
 
   async _registerRemoteUser(name) {
     try {
-      await fetch(`${API_BASE}/users/register`, {
+      const res = await fetch(`${API_BASE}/users/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
       });
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json?.data?.users)) {
+          mergeUsers(json.data.users);
+        }
+      }
     } catch {
       // Offline / local-only mode works seamlessly
     }
@@ -128,7 +171,7 @@ export class MessagesManager {
         saveAllDirectThreads(localMap);
       }
     } catch {
-      // Silently stay in localStorage sync mode
+      // Stay in localStorage sync mode silently
     }
     this.updateUnreadBadge();
     if (this.isOpen) {
@@ -173,8 +216,11 @@ export class MessagesManager {
     const me = this.getCurrentUser();
     if (!me || !this.modal) return;
     this.isOpen = true;
+    this.searchText = "";
+    if (this.addFriendInput) this.addFriendInput.value = "";
     this.modal.hidden = false;
-    this._registerRemoteUser(me.name);
+
+    await this._registerRemoteUser(me.name);
     await this.syncFromServer();
     this.renderFriends();
 
@@ -192,7 +238,7 @@ export class MessagesManager {
     }
 
     if (this.pollTimer) clearInterval(this.pollTimer);
-    this.pollTimer = setInterval(() => this.syncFromServer(), 5000);
+    this.pollTimer = setInterval(() => this.syncFromServer(), 3500);
   }
 
   close() {
@@ -205,11 +251,16 @@ export class MessagesManager {
     this.updateUnreadBadge();
   }
 
-  resetForUserSwitch() {
+  async resetForUserSwitch() {
     this.activeFriendKey = null;
+    this.searchText = "";
+    if (this.addFriendInput) this.addFriendInput.value = "";
     this.paneEl?.classList.remove("has-active-thread");
     const me = this.getCurrentUser();
-    if (me) this._registerRemoteUser(me.name);
+    if (me) {
+      await this._registerRemoteUser(me.name);
+      await this.syncFromServer();
+    }
     this.updateUnreadBadge();
     if (this.isOpen) {
       this.renderFriends();
@@ -238,18 +289,58 @@ export class MessagesManager {
 
   renderFriends() {
     if (!this.friendsList) return;
-    const friends = this.getFriends();
+    const me = this.getCurrentUser();
+    const query = this.searchText.trim();
+    const qLower = query.toLowerCase();
+    const qKey = normalizeUserKey(query);
+
+    const allFriends = this.getFriends();
+    const filtered = query
+      ? allFriends.filter((f) => f.name.toLowerCase().includes(qLower) || f.key.includes(qKey))
+      : allFriends;
+
     this.friendsList.innerHTML = "";
 
-    if (friends.length === 0) {
+    // Show instant clickable row when typing a new name not yet in the list
+    const exactExists =
+      qKey &&
+      (allFriends.some((f) => f.key === qKey) || me?.key === qKey);
+
+    if (query.length >= 2 && qKey && !exactExists) {
+      const startBtn = document.createElement("button");
+      startBtn.type = "button";
+      startBtn.className = "dm-friend is-new";
+
+      const av = document.createElement("span");
+      av.className = "dm-friend__avatar";
+      av.textContent = "+";
+
+      const info = document.createElement("span");
+      info.className = "dm-friend__info";
+
+      const nm = document.createElement("span");
+      nm.className = "dm-friend__name";
+      nm.textContent = `Message ${query}`;
+
+      const sub = document.createElement("span");
+      sub.className = "dm-friend__preview";
+      sub.textContent = "Click to start a direct chat";
+
+      info.append(nm, sub);
+      startBtn.append(av, info);
+      startBtn.addEventListener("click", () => this._openByTypedName(query));
+      this.friendsList.appendChild(startBtn);
+    }
+
+    if (filtered.length === 0 && !query) {
       const empty = document.createElement("div");
       empty.className = "dm-empty-friends";
-      empty.textContent = "No friends yet. Add a friend's name above or switch users to start messaging!";
+      empty.textContent = "Type a person's name above or sign in as another user to see them listed here.";
       this.friendsList.appendChild(empty);
       return;
     }
 
-    for (const f of friends) {
+    for (const f of filtered) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `dm-friend ${f.key === this.activeFriendKey ? "is-active" : ""}`;
@@ -268,7 +359,7 @@ export class MessagesManager {
       const preview = document.createElement("span");
       preview.className = "dm-friend__preview";
       preview.textContent = f.lastMsg
-        ? `${f.lastMsg.fromKey === this.getCurrentUser()?.key ? "You: " : ""}${f.lastMsg.text}`
+        ? `${f.lastMsg.fromKey === me?.key ? "You: " : ""}${f.lastMsg.text}`
         : "Click to message";
 
       info.append(name, preview);
@@ -287,7 +378,7 @@ export class MessagesManager {
   }
 
   renderEmptyThread() {
-    if (this.activeNameEl) this.activeNameEl.textContent = "Select a friend";
+    if (this.activeNameEl) this.activeNameEl.textContent = "Select a person";
     if (this.activeAvatarEl) this.activeAvatarEl.textContent = "F";
     if (this.inputEl) this.inputEl.disabled = true;
     if (this.sendBtn) this.sendBtn.disabled = true;
@@ -295,7 +386,7 @@ export class MessagesManager {
       this.threadEl.innerHTML = "";
       const empty = document.createElement("div");
       empty.className = "dm-empty-thread";
-      empty.textContent = "Pick a friend on the left or add a friend by name to exchange direct messages.";
+      empty.textContent = "Click any name on the left — or type a name above — to start messaging them.";
       this.threadEl.appendChild(empty);
     }
   }
@@ -319,12 +410,13 @@ export class MessagesManager {
       : [];
 
     if (!this.threadEl) return;
+    const wasNearBottom = this.threadEl.scrollHeight - this.threadEl.scrollTop - this.threadEl.clientHeight < 90;
     this.threadEl.innerHTML = "";
 
     if (msgs.length === 0) {
       const empty = document.createElement("div");
       empty.className = "dm-empty-thread";
-      empty.textContent = `Start a conversation with ${friend.name}. Messages here are visible to both ${me.name} and ${friend.name}.`;
+      empty.textContent = `Say hello to ${friend.name}. Messages here are visible to both ${me.name} and ${friend.name}.`;
       this.threadEl.appendChild(empty);
       return;
     }
@@ -346,7 +438,9 @@ export class MessagesManager {
       this.threadEl.appendChild(row);
     }
 
-    this.threadEl.scrollTop = this.threadEl.scrollHeight;
+    if (wasNearBottom || msgs.length <= 12) {
+      this.threadEl.scrollTop = this.threadEl.scrollHeight;
+    }
   }
 
   async sendDirectMessage() {
@@ -369,7 +463,6 @@ export class MessagesManager {
       timestamp: new Date().toISOString(),
     };
 
-    // Save immediately to shared localStorage thread (instant optimistic UX)
     const threads = loadAllDirectThreads();
     const list = Array.isArray(threads[threadKey]) ? threads[threadKey] : [];
     list.push(localMsg);
@@ -378,8 +471,8 @@ export class MessagesManager {
     this._markRead(friend.key);
     this.renderFriends();
     this.renderThread();
+    this.threadEl.scrollTop = this.threadEl.scrollHeight;
 
-    // Sync to Express backend for active multi-browser visibility
     try {
       const res = await fetch(`${API_BASE}/messages`, {
         method: "POST",

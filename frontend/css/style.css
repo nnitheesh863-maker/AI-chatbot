@@ -2041,6 +2041,15 @@ kbd {
   border-color: rgba(16, 249, 178, 0.34);
 }
 
+.dm-friend.is-new {
+  background: rgba(245, 200, 76, 0.12);
+  border: 1px dashed rgba(245, 200, 76, 0.52);
+}
+
+.dm-friend.is-new:hover {
+  background: rgba(245, 200, 76, 0.2);
+}
+
 .dm-friend__avatar {
   width: 32px;
   height: 32px;
