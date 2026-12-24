@@ -5,6 +5,7 @@
   "type": "module",
   "private": true,
   "scripts": {
+    "build": "node --input-type=module -e \"import fs from 'node:fs'; fs.rmSync('public', { recursive: true, force: true }); fs.cpSync('frontend', 'public', { recursive: true });\"",
     "start": "node backend/server.js",
     "dev": "node --watch backend/server.js"
   },

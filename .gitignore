@@ -15,8 +15,9 @@ npm-debug.log*
 *.blend1
 *.blend2
 
-# Vercel local metadata
+# Vercel local metadata & build output
 .vercel/
+public/
 
 # OS & editor files
 .DS_Store
