@@ -9,10 +9,10 @@
  */
 
 const STATE_PALETTES = {
-  idle: { primary: [0.14, 0.85, 0.98], secondary: [0.50, 0.55, 0.98], speed: 1.0, pulse: 1.0 },
-  thinking: { primary: [0.65, 0.45, 1.0], secondary: [0.14, 0.85, 0.98], speed: 3.1, pulse: 2.8 },
-  responding: { primary: [0.20, 0.92, 0.78], secondary: [0.22, 0.74, 0.98], speed: 1.9, pulse: 2.2 },
-  error: { primary: [0.98, 0.42, 0.42], secondary: [0.98, 0.68, 0.25], speed: 1.4, pulse: 2.0 },
+  idle: { primary: [0.06, 0.96, 0.69], secondary: [0.96, 0.78, 0.30], speed: 1.0, pulse: 1.0 },
+  thinking: { primary: [0.96, 0.78, 0.30], secondary: [0.06, 0.96, 0.69], speed: 3.1, pulse: 2.8 },
+  responding: { primary: [0.18, 0.92, 0.78], secondary: [0.08, 0.72, 0.60], speed: 1.9, pulse: 2.2 },
+  error: { primary: [1.0, 0.35, 0.37], secondary: [0.98, 0.68, 0.25], speed: 1.4, pulse: 2.0 },
 };
 
 // Per-node spin profiles (radians/sec around X, Y, Z)
@@ -565,7 +565,7 @@ export function initAmbientParticles(canvas) {
       vx: (Math.random() - 0.5) * 0.24,
       vy: (Math.random() - 0.5) * 0.24,
       r: Math.random() * 1.6 + 0.5,
-      hue: Math.random() > 0.35 ? "56, 189, 248" : "167, 139, 250",
+      hue: Math.random() > 0.32 ? "16, 249, 178" : "245, 200, 76",
     }));
   };
 
@@ -597,7 +597,7 @@ export function initAmbientParticles(canvas) {
           const dist = dx * dx + dy * dy;
           if (dist < 14000) {
             const alpha = (1 - dist / 14000) * 0.14;
-            ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(3)})`;
+            ctx.strokeStyle = `rgba(16, 249, 178, ${alpha.toFixed(3)})`;
             ctx.lineWidth = 0.7;
             ctx.beginPath();
             ctx.moveTo(p.x, p.y);
