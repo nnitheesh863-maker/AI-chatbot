@@ -1,10 +1,12 @@
 /**
- * Friend Direct Messages Controller
- * ---------------------------------
- * Enables instant 1-on-1 friend messaging inside JARVIS AI.
- * - Live search/filter as you type a name
- * - Click any entered user's name to open their shared chat thread immediately
- * - Cross-tab instant sync via `storage` event + Express `/api/messages` sync
+ * Friend Direct Messages Controller (Instagram-style Notifications + All-User Directory)
+ * --------------------------------------------------------------------------------------
+ * - Every registered user is visible to every other user
+ * - Real-time incoming message popup notifications (click to jump straight to that DM)
+ * - Unread badges on both sidebar Messages button and topbar DM icon
+ * - Chrome tab title badge when unread messages arrive
+ * - Subtle harmonic chime on new incoming messages (Web Audio API, no audio files)
+ * - Instant cross-tab sync via `storage` event + Express `/api/messages` sync
  */
 
 import { API_BASE } from "./api.js";
@@ -21,6 +23,29 @@ import {
 } from "./storage.js";
 import { formatTime, showToast } from "./ui.js";
 
+const BASE_DOC_TITLE = "JARVIS AI — Doomsday Arc Core";
+
+function playIncomingChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(988, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.3);
+  } catch {
+    // Autoplay policy may block before user gesture — fail silently
+  }
+}
+
 export class MessagesManager {
   constructor({ getCurrentUser }) {
     this.getCurrentUser = getCurrentUser;
@@ -29,6 +54,8 @@ export class MessagesManager {
     this.pollTimer = null;
     this.bgPollTimer = null;
     this.isOpen = false;
+    this.hasSeededSeen = false;
+    this.seenIncomingIds = new Set();
 
     this.modal = document.getElementById("messages-modal");
     this.friendsList = document.getElementById("dm-friends-list");
@@ -41,11 +68,25 @@ export class MessagesManager {
     this.addFriendForm = document.getElementById("dm-add-friend-form");
     this.addFriendInput = document.getElementById("dm-add-friend-input");
     this.unreadBadge = document.getElementById("messages-unread-badge");
+    this.topbarBadge = document.getElementById("topbar-dm-badge");
+    this.notifyStack = document.getElementById("dm-notify-stack");
     this.paneEl = document.getElementById("dm-shell");
     this.backBtn = document.getElementById("dm-back-btn");
 
+    this._seedSeenMessages();
     this._bindEvents();
     this._startBackgroundSync();
+  }
+
+  _seedSeenMessages() {
+    this.seenIncomingIds.clear();
+    const threads = loadAllDirectThreads();
+    for (const msgs of Object.values(threads)) {
+      if (Array.isArray(msgs)) {
+        msgs.forEach((m) => { if (m?.id) this.seenIncomingIds.add(m.id); });
+      }
+    }
+    this.hasSeededSeen = true;
   }
 
   _bindEvents() {
@@ -58,7 +99,6 @@ export class MessagesManager {
       this.paneEl?.classList.remove("has-active-thread");
     });
 
-    // Live filter + quick-create row as user types a name
     this.addFriendInput?.addEventListener("input", () => {
       this.searchText = this.addFriendInput.value.trim();
       this.renderFriends();
@@ -80,17 +120,18 @@ export class MessagesManager {
       await this.sendDirectMessage();
     });
 
-    // Instant sync across multiple tabs in the same browser
+    // Instant Instagram-style cross-tab sync + live notification popup
     window.addEventListener("storage", (e) => {
       if (!e.key) return;
-      if (
-        e.key.includes("jarvis_ai_users_") ||
-        e.key.includes("jarvis_ai_direct_messages_")
-      ) {
+      if (e.key.includes("jarvis_ai_users_") || e.key.includes("jarvis_ai_direct_messages_")) {
+        this._checkForNewIncoming();
         this.updateUnreadBadge();
         if (this.isOpen) {
           this.renderFriends();
-          if (this.activeFriendKey) this.renderThread();
+          if (this.activeFriendKey) {
+            this._markRead(this.activeFriendKey);
+            this.renderThread();
+          }
         }
       }
     });
@@ -102,7 +143,91 @@ export class MessagesManager {
       if (!this.isOpen && this.getCurrentUser()) {
         this.syncFromServer();
       }
-    }, 12000);
+    }, 6000);
+  }
+
+  _showIncomingNotification(msg) {
+    if (!this.notifyStack) return;
+
+    // Limit stack to 3 visible cards like Instagram
+    while (this.notifyStack.children.length >= 3) {
+      this.notifyStack.firstElementChild?.remove();
+    }
+
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "dm-notify-card";
+    card.setAttribute("aria-label", `New message from ${msg.fromName}. Click to reply.`);
+
+    const avatar = document.createElement("span");
+    avatar.className = "dm-notify-card__avatar";
+    avatar.textContent = (msg.fromName || "?").charAt(0).toUpperCase();
+
+    const body = document.createElement("span");
+    body.className = "dm-notify-card__body";
+
+    const top = document.createElement("span");
+    top.className = "dm-notify-card__top";
+
+    const sender = document.createElement("span");
+    sender.className = "dm-notify-card__sender";
+    sender.textContent = msg.fromName;
+
+    const tag = document.createElement("span");
+    tag.className = "dm-notify-card__tag";
+    tag.textContent = "NEW MESSAGE";
+
+    const preview = document.createElement("span");
+    preview.className = "dm-notify-card__text";
+    preview.textContent = msg.text;
+
+    const hint = document.createElement("span");
+    hint.className = "dm-notify-card__hint";
+    hint.textContent = "Click to open chat & reply";
+
+    top.append(sender, tag);
+    body.append(top, preview, hint);
+    card.append(avatar, body);
+
+    const dismissCard = () => {
+      card.classList.add("is-leaving");
+      setTimeout(() => card.remove(), 260);
+    };
+
+    card.addEventListener("click", () => {
+      dismissCard();
+      this.open(msg.fromKey);
+    });
+
+    this.notifyStack.appendChild(card);
+    playIncomingChime();
+    setTimeout(dismissCard, 6000);
+  }
+
+  _checkForNewIncoming() {
+    const me = this.getCurrentUser();
+    if (!me || !this.hasSeededSeen) return;
+
+    const threads = loadAllDirectThreads();
+    const freshMessages = [];
+
+    for (const msgs of Object.values(threads)) {
+      if (!Array.isArray(msgs)) continue;
+      for (const msg of msgs) {
+        if (!msg?.id || this.seenIncomingIds.has(msg.id)) continue;
+        this.seenIncomingIds.add(msg.id);
+
+        if (msg.toKey === me.key && msg.fromKey !== me.key) {
+          const currentlyViewing = this.isOpen && this.activeFriendKey === msg.fromKey;
+          if (!currentlyViewing) {
+            freshMessages.push(msg);
+          }
+        }
+      }
+    }
+
+    // Show notification card for each new incoming message (cap burst at 2)
+    freshMessages.slice(-2).forEach((msg) => this._showIncomingNotification(msg));
   }
 
   async _openByTypedName(rawName) {
@@ -153,7 +278,11 @@ export class MessagesManager {
       if (!json?.success || !json?.data) return;
 
       if (Array.isArray(json.data.users)) {
-        mergeUsers(json.data.users);
+        const merged = mergeUsers(json.data.users);
+        // Ensure active user stays registered after serverless cold starts
+        if (!merged.some((u) => u.key === me.key)) {
+          this._registerRemoteUser(me.name);
+        }
       }
 
       if (Array.isArray(json.data.threads)) {
@@ -173,10 +302,15 @@ export class MessagesManager {
     } catch {
       // Stay in localStorage sync mode silently
     }
+
+    this._checkForNewIncoming();
     this.updateUnreadBadge();
     if (this.isOpen) {
       this.renderFriends();
-      if (this.activeFriendKey) this.renderThread();
+      if (this.activeFriendKey) {
+        this._markRead(this.activeFriendKey);
+        this.renderThread();
+      }
     }
   }
 
@@ -207,12 +341,21 @@ export class MessagesManager {
 
   updateUnreadBadge() {
     const total = this.getFriends().reduce((sum, f) => sum + f.unread, 0);
-    if (!this.unreadBadge) return;
-    this.unreadBadge.hidden = total === 0;
-    this.unreadBadge.textContent = total > 9 ? "9+" : String(total);
+    const label = total > 9 ? "9+" : String(total);
+
+    if (this.unreadBadge) {
+      this.unreadBadge.hidden = total === 0;
+      this.unreadBadge.textContent = label;
+    }
+    if (this.topbarBadge) {
+      this.topbarBadge.hidden = total === 0;
+      this.topbarBadge.textContent = label;
+    }
+    // Update Chrome tab title like Instagram
+    document.title = total > 0 ? `(${total}) New message · JARVIS AI` : BASE_DOC_TITLE;
   }
 
-  async open() {
+  async open(targetFriendKey = null) {
     const me = this.getCurrentUser();
     if (!me || !this.modal) return;
     this.isOpen = true;
@@ -225,7 +368,11 @@ export class MessagesManager {
     this.renderFriends();
 
     const friends = this.getFriends();
-    if (this.activeFriendKey && friends.some((f) => f.key === this.activeFriendKey)) {
+    if (targetFriendKey && friends.some((f) => f.key === targetFriendKey)) {
+      this.selectFriend(targetFriendKey);
+    } else if (this.activeFriendKey && friends.some((f) => f.key === this.activeFriendKey)) {
+      this._markRead(this.activeFriendKey);
+      this.renderFriends();
       this.renderThread();
     } else if (friends.length > 0) {
       this.activeFriendKey = friends[0].key;
@@ -256,6 +403,8 @@ export class MessagesManager {
     this.searchText = "";
     if (this.addFriendInput) this.addFriendInput.value = "";
     this.paneEl?.classList.remove("has-active-thread");
+    // Re-seed seen IDs so switching users doesn't fire popups for old messages
+    this._seedSeenMessages();
     const me = this.getCurrentUser();
     if (me) {
       await this._registerRemoteUser(me.name);
@@ -301,10 +450,8 @@ export class MessagesManager {
 
     this.friendsList.innerHTML = "";
 
-    // Show instant clickable row when typing a new name not yet in the list
     const exactExists =
-      qKey &&
-      (allFriends.some((f) => f.key === qKey) || me?.key === qKey);
+      qKey && (allFriends.some((f) => f.key === qKey) || me?.key === qKey);
 
     if (query.length >= 2 && qKey && !exactExists) {
       const startBtn = document.createElement("button");
@@ -335,7 +482,7 @@ export class MessagesManager {
     if (filtered.length === 0 && !query) {
       const empty = document.createElement("div");
       empty.className = "dm-empty-friends";
-      empty.textContent = "Type a person's name above or sign in as another user to see them listed here.";
+      empty.textContent = "All registered users appear here automatically. Type a name above to message someone new.";
       this.friendsList.appendChild(empty);
       return;
     }
@@ -462,6 +609,7 @@ export class MessagesManager {
       text,
       timestamp: new Date().toISOString(),
     };
+    this.seenIncomingIds.add(localMsg.id);
 
     const threads = loadAllDirectThreads();
     const list = Array.isArray(threads[threadKey]) ? threads[threadKey] : [];
@@ -483,6 +631,7 @@ export class MessagesManager {
         const json = await res.json();
         const serverMsg = json?.data?.message;
         if (serverMsg?.id) {
+          this.seenIncomingIds.add(serverMsg.id);
           const updated = loadAllDirectThreads();
           const uList = updated[threadKey] || [];
           const idx = uList.findIndex((m) => m.id === localMsg.id);

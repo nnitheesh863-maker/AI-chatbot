@@ -2258,3 +2258,154 @@ kbd {
     display: grid;
   }
 }
+
+/* ==========================================================================
+   Instagram-Style Incoming DM Notification Cards & Topbar Badge
+   ========================================================================== */
+
+.topbar-dm-btn {
+  position: relative;
+}
+
+.topbar-dm-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #020b09;
+  background: linear-gradient(135deg, #10f9b2, #f5c84c);
+  box-shadow: 0 0 12px rgba(16, 249, 178, 0.72);
+  pointer-events: none;
+}
+
+.topbar-dm-badge[hidden] {
+  display: none;
+}
+
+.dm-notify-stack {
+  position: fixed;
+  top: 16px;
+  right: 18px;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(338px, calc(100vw - 28px));
+  pointer-events: none;
+}
+
+.dm-notify-card {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 16px;
+  text-align: left;
+  background: linear-gradient(145deg, rgba(6, 26, 21, 0.96), rgba(3, 12, 10, 0.96));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(16, 249, 178, 0.48);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 26px rgba(16, 249, 178, 0.22);
+  color: var(--text-primary);
+  cursor: pointer;
+  animation: dmSlideIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.dm-notify-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(245, 200, 76, 0.75);
+}
+
+.dm-notify-card.is-leaving {
+  animation: dmSlideOut 0.26s ease forwards;
+}
+
+.dm-notify-card__avatar {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 15px;
+  color: #02100c;
+  background: linear-gradient(135deg, #10f9b2, #f5c84c);
+  box-shadow: 0 0 14px rgba(16, 249, 178, 0.45);
+}
+
+.dm-notify-card__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dm-notify-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dm-notify-card__sender {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #ecfff8;
+}
+
+.dm-notify-card__tag {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: var(--amber);
+}
+
+.dm-notify-card__text {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dm-notify-card__hint {
+  font-size: 10.5px;
+  color: var(--cyan);
+}
+
+@keyframes dmSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dmSlideOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.95);
+  }
+}

@@ -165,15 +165,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     openAuthModal();
   });
 
-  // Messages button
-  document.getElementById("messages-btn")?.addEventListener("click", () => {
+  // Messages buttons (sidebar + topbar)
+  const openMessages = () => {
     setSidebarOpen(false);
     if (!currentUser) {
       openAuthModal();
       return;
     }
     messages.open();
-  });
+  };
+  document.getElementById("messages-btn")?.addEventListener("click", openMessages);
+  document.getElementById("topbar-messages-btn")?.addEventListener("click", openMessages);
 
   // Check backend health & AI configuration
   async function refreshHealth() {
