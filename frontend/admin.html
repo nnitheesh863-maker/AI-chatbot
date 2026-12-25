@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#030b09" />
+  <title>JARVIS AI — Admin Command Center</title>
+  <link rel="icon" type="image/svg+xml" href="assets/arc-reactor.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/admin.css" />
+</head>
+<body>
+  <div class="admin-bg" aria-hidden="true"></div>
+
+  <!-- Login Gate -->
+  <section class="login-screen" id="admin-login-screen">
+    <div class="login-card">
+      <img src="assets/arc-reactor.svg" alt="" class="login-logo" />
+      <p class="eyebrow">RESTRICTED ACCESS</p>
+      <h1>Admin Command Center</h1>
+      <p class="login-sub">Sign in with your server <code>ADMIN_PASSWORD</code> to inspect all accounts, AI chats, and direct messages.</p>
+      <form id="admin-login-form" novalidate>
+        <div class="password-field">
+          <input
+            type="password"
+            id="admin-password-input"
+            class="admin-input admin-input--pw"
+            placeholder="Enter admin password"
+            autocomplete="current-password"
+            required
+          />
+          <button
+            type="button"
+            id="toggle-password-btn"
+            class="pw-toggle-btn"
+            aria-label="Show password"
+            aria-pressed="false"
+            title="Show password"
+          >
+            <svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            <svg class="eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+              <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+              <path d="M6.61 6.61A13.52 13.52 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+              <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+              <path d="m2 2 20 20" />
+            </svg>
+          </button>
+        </div>
+        <p class="login-error" id="admin-login-error" hidden></p>
+        <button class="btn-primary" type="submit" id="admin-login-btn">Unlock Admin Console</button>
+      </form>
+      <a href="index.html" class="login-back">← Back to JARVIS AI</a>
+    </div>
+  </section>
+
+  <!-- Main Admin Dashboard -->
+  <div class="dashboard" id="admin-dashboard" hidden>
+    <header class="dash-header">
+      <div class="dash-brand">
+        <img src="assets/arc-reactor.svg" alt="" class="dash-logo" />
+        <div>
+          <h1>JARVIS <span>ADMIN</span></h1>
+          <p class="dash-clock" id="admin-live-clock">Loading live time…</p>
+        </div>
+      </div>
+
+      <div class="dash-actions">
+        <label class="auto-refresh">
+          <input type="checkbox" id="auto-refresh-toggle" checked />
+          <span>Live 5s</span>
+        </label>
+        <button class="btn-ghost" id="refresh-btn" type="button">Refresh</button>
+        <button class="btn-ghost" id="export-btn" type="button">Export JSON</button>
+        <a href="index.html" class="btn-ghost">Open App</a>
+        <button class="btn-danger" id="logout-btn" type="button">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="dash-main">
+      <!-- KPI Row -->
+      <section class="kpi-grid" aria-label="System Metrics">
+        <div class="kpi-card">
+          <span class="kpi-label">REGISTERED ACCOUNTS</span>
+          <strong class="kpi-value" id="kpi-users">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">AI INTERACTIONS</span>
+          <strong class="kpi-value" id="kpi-ai">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">DM THREADS</span>
+          <strong class="kpi-value" id="kpi-threads">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">TOTAL DIRECT MESSAGES</span>
+          <strong class="kpi-value" id="kpi-dms">0</strong>
+        </div>
+      </section>
+
+      <!-- Tabs & Search -->
+      <div class="toolbar">
+        <nav class="tabs" role="tablist" aria-label="Admin sections">
+          <button class="tab is-active" data-tab="accounts" role="tab" aria-selected="true" type="button">All Accounts</button>
+          <button class="tab" data-tab="ai-logs" role="tab" aria-selected="false" type="button">AI Chat Logs</button>
+          <button class="tab" data-tab="dms" role="tab" aria-selected="false" type="button">Direct Messages</button>
+        </nav>
+
+        <div class="toolbar-search">
+          <input type="search" id="admin-search" class="admin-input admin-input--sm" placeholder="Search users, phone, emails, or messages…" />
+        </div>
+      </div>
+
+      <!-- Tab: Accounts -->
+      <section class="tab-panel" id="panel-accounts">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Operator</th>
+                <th>Phone</th>
+                <th>Email</th>
+                <th>Location</th>
+                <th>Interests</th>
+                <th>AI / DMs</th>
+                <th>Last Seen</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="accounts-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Tab: AI Logs -->
+      <section class="tab-panel" id="panel-ai-logs" hidden>
+        <div class="logs-list" id="ai-logs-list"></div>
+      </section>
+
+      <!-- Tab: Direct Messages -->
+      <section class="tab-panel" id="panel-dms" hidden>
+        <div class="threads-grid" id="dm-threads-list"></div>
+      </section>
+
+      <p class="storage-note">
+        Local runs persist accounts, AI logs, and DMs in <code>backend/data/store.json</code>. On Vercel serverless, connect a database like Supabase or Upstash Redis for permanent cross-instance persistence.
+      </p>
+    </main>
+  </div>
+
+  <div class="toast-stack" id="admin-toast-stack" aria-live="polite"></div>
+  <script type="module" src="js/admin.js"></script>
+</body>
+</html>

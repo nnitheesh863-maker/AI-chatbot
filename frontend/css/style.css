@@ -2409,3 +2409,150 @@ kbd {
     transform: translateY(-16px) scale(0.95);
   }
 }
+
+/* ==========================================================================
+   Profile Picture Support, Profile Editor Modal & Live Web Source Chips
+   ========================================================================== */
+
+.avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  display: block;
+}
+
+.profile-avatar,
+.message-avatar--user,
+.dm-friend__avatar,
+.dm-notify-card__avatar {
+  overflow: hidden;
+}
+
+.modal-card--profile {
+  max-width: 520px;
+}
+
+.profile-form {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.profile-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.profile-preview {
+  width: 72px;
+  height: 72px;
+  border-radius: 18px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 700;
+  color: #02100c;
+  background: linear-gradient(135deg, #10f9b2, #f5c84c);
+  border: 2px solid rgba(16, 249, 178, 0.55);
+  box-shadow: 0 0 22px rgba(16, 249, 178, 0.25);
+  flex-shrink: 0;
+}
+
+.profile-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.profile-avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.profile-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.profile-field input,
+.profile-field textarea {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(2, 10, 8, 0.9);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  resize: vertical;
+}
+
+.profile-field input:focus,
+.profile-field textarea:focus {
+  outline: none;
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px rgba(16, 249, 178, 0.14);
+}
+
+.profile-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.profile-save-btn {
+  width: auto;
+  padding: 10px 22px;
+}
+
+/* Live Web Search Source Chips inside AI responses */
+.source-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(16, 249, 178, 0.14);
+}
+
+.source-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 240px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--amber);
+  background: rgba(245, 200, 76, 0.1);
+  border: 1px solid rgba(245, 200, 76, 0.3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.source-chip:hover {
+  background: rgba(245, 200, 76, 0.2);
+  border-color: var(--amber);
+}
+
+@media (max-width: 520px) {
+  .profile-grid {
+    grid-template-columns: 1fr;
+  }
+}

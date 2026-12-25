@@ -1,10 +1,13 @@
 import { generateChatResponse } from "../services/aiService.js";
 import { validateChatRequest } from "../utils/validators.js";
 import { HF_MODEL, HF_PROVIDER, isTokenConfigured } from "../config/huggingface.js";
+import { getUser, recordAiInteraction } from "../services/storeService.js";
 
 /**
  * POST /api/chat
- * Accepts validated conversation history and returns a real Hugging Face AI completion.
+ * Accepts validated conversation history, injects live date/time, web context,
+ * and optional user profile interests, logs the turn for the Admin Console,
+ * and returns a clean JSON response.
  */
 export async function handleChat(req, res, next) {
   try {
@@ -18,15 +21,48 @@ export async function handleChat(req, res, next) {
       });
     }
 
-    const reply = await generateChatResponse(validation.messages, validation.options);
+    // Read safe optional metadata sent by the frontend
+    const rawUserName = typeof req.body?.userName === "string" ? req.body.userName.trim().slice(0, 30) : "";
+    const storedProfile = rawUserName ? getUser(rawUserName) : null;
+    const clientProfile = req.body?.userProfile && typeof req.body.userProfile === "object"
+      ? req.body.userProfile
+      : null;
+
+    const mergedProfile = {
+      name: storedProfile?.name || clientProfile?.name || rawUserName || "",
+      location: clientProfile?.location || storedProfile?.location || "",
+      bio: clientProfile?.bio || storedProfile?.bio || "",
+      interests: Array.isArray(clientProfile?.interests)
+        ? clientProfile.interests.slice(0, 12)
+        : storedProfile?.interests || [],
+    };
+
+    const reply = await generateChatResponse(validation.messages, {
+      ...validation.options,
+      userTimezone: typeof req.body?.userTimezone === "string" ? req.body.userTimezone.slice(0, 64) : "",
+      userLocalTime: typeof req.body?.userLocalTime === "string" ? req.body.userLocalTime.slice(0, 80) : "",
+      userProfile: mergedProfile,
+    });
+
+    // Track every AI interaction for the Admin Console
+    const lastUserMessage = validation.messages[validation.messages.length - 1]?.content || "";
+    recordAiInteraction({
+      userName: mergedProfile.name || "Guest",
+      conversationId: typeof req.body?.conversationId === "string" ? req.body.conversationId : "default",
+      userMessage: lastUserMessage,
+      assistantMessage: reply.content,
+      model: reply.model,
+      usedWebSearch: reply.usedWebSearch,
+      sources: reply.sources,
+    });
 
     return res.status(200).json({
       success: true,
       data: {
         role: reply.role,
         content: reply.content,
-        ...(reply.reasoning ? { reasoning: reply.reasoning } : {}),
         model: reply.model,
+        ...(reply.usedWebSearch ? { usedWebSearch: true, sources: reply.sources } : {}),
       },
     });
   } catch (error) {

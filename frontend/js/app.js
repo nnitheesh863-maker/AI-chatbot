@@ -19,6 +19,7 @@ import {
 } from "./storage.js";
 import { ChatManager } from "./chat.js";
 import { MessagesManager } from "./messages.js";
+import { ProfileEditor } from "./profile.js";
 import {
   updateServerStatusUI,
   setSidebarOpen,
@@ -55,7 +56,18 @@ document.addEventListener("DOMContentLoaded", async () => {
   function syncUserUI() {
     const name = currentUser?.name || "Operator";
     if (profileNameEl) profileNameEl.textContent = name;
-    if (profileAvatarEl) profileAvatarEl.textContent = name.charAt(0).toUpperCase();
+    if (profileAvatarEl) {
+      profileAvatarEl.innerHTML = "";
+      if (currentUser?.avatar && currentUser.avatar.startsWith("data:image/")) {
+        const img = document.createElement("img");
+        img.src = currentUser.avatar;
+        img.alt = name;
+        img.className = "avatar-img";
+        profileAvatarEl.appendChild(img);
+      } else {
+        profileAvatarEl.textContent = name.charAt(0).toUpperCase();
+      }
+    }
     if (welcomeTitleEl && currentUser) {
       welcomeTitleEl.innerHTML = "";
       welcomeTitleEl.append(`Welcome, ${name}. I'm `);
@@ -71,6 +83,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     getSettings: () => settings,
     getCores: () => cores,
     getUserKey: () => currentUser?.key || "guest",
+    getCurrentUser: () => currentUser,
   });
 
   // Initialize Friend Direct Messages Manager
@@ -159,10 +172,25 @@ document.addEventListener("DOMContentLoaded", async () => {
     }, 180);
   }
 
-  // Click profile card to switch user
+  // Click profile card to edit profile (photo, phone, email, interests) or switch user
+  const profileEditor = new ProfileEditor({
+    getCurrentUser: () => currentUser,
+    onUpdated: (updated) => {
+      currentUser = updated;
+      syncUserUI();
+      chat.renderChatView();
+      messages.syncFromServer();
+    },
+    onSwitchUser: () => openAuthModal(),
+  });
+
   document.getElementById("profile-switch-btn")?.addEventListener("click", () => {
     setSidebarOpen(false);
-    openAuthModal();
+    if (!currentUser) {
+      openAuthModal();
+      return;
+    }
+    profileEditor.open();
   });
 
   // Messages buttons (sidebar + topbar)
@@ -388,6 +416,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       chat.startNewChat();
     } else if (e.key === "Escape") {
       closeSettings();
+      profileEditor.close();
       messages.close();
       setSidebarOpen(false);
     }

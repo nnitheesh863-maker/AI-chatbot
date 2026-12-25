@@ -68,7 +68,7 @@ export function saveCurrentUser(user) {
     return;
   }
   safeWrite(KEYS.currentUser, user);
-  registerLocalUser(user.name);
+  registerLocalUser(user);
 }
 
 export function loadUsers() {
@@ -77,16 +77,27 @@ export function loadUsers() {
   return list.filter((u) => u && typeof u.key === "string" && typeof u.name === "string");
 }
 
-export function registerLocalUser(rawName) {
+export function registerLocalUser(rawNameOrObj) {
+  const isObj = rawNameOrObj && typeof rawNameOrObj === "object";
+  const rawName = isObj ? rawNameOrObj.name : rawNameOrObj;
   const name = String(rawName || "").replace(/\s+/g, " ").trim().slice(0, 30);
   const key = normalizeUserKey(name);
   if (!key || name.length < 2) return null;
 
   const list = loadUsers();
   const existingIdx = list.findIndex((u) => u.key === key);
+  const prev = existingIdx >= 0 ? list[existingIdx] : {};
   const record = {
     key,
-    name: existingIdx >= 0 ? list[existingIdx].name : name,
+    name: isObj ? name : prev.name || name,
+    avatar: isObj && rawNameOrObj.avatar !== undefined ? rawNameOrObj.avatar : prev.avatar || "",
+    phone: isObj && rawNameOrObj.phone !== undefined ? rawNameOrObj.phone : prev.phone || "",
+    email: isObj && rawNameOrObj.email !== undefined ? rawNameOrObj.email : prev.email || "",
+    location: isObj && rawNameOrObj.location !== undefined ? rawNameOrObj.location : prev.location || "",
+    bio: isObj && rawNameOrObj.bio !== undefined ? rawNameOrObj.bio : prev.bio || "",
+    interests: isObj && Array.isArray(rawNameOrObj.interests)
+      ? rawNameOrObj.interests
+      : Array.isArray(prev.interests) ? prev.interests : [],
     lastSeen: new Date().toISOString(),
   };
 
@@ -95,7 +106,7 @@ export function registerLocalUser(rawName) {
   } else {
     list.push(record);
   }
-  safeWrite(KEYS.users, list.slice(0, 100));
+  safeWrite(KEYS.users, list.slice(0, 150));
   return record;
 }
 
@@ -104,11 +115,24 @@ export function mergeUsers(remoteUsers = []) {
   loadUsers().forEach((u) => map.set(u.key, u));
   remoteUsers.forEach((u) => {
     if (u?.key && u?.name) {
-      map.set(u.key, { key: u.key, name: u.name, lastSeen: u.lastSeen || new Date().toISOString() });
+      const prev = map.get(u.key) || {};
+      map.set(u.key, {
+        key: u.key,
+        name: u.name,
+        avatar: u.avatar || prev.avatar || "",
+        phone: u.phone || prev.phone || "",
+        email: u.email || prev.email || "",
+        location: u.location || prev.location || "",
+        bio: u.bio || prev.bio || "",
+        interests: Array.isArray(u.interests) && u.interests.length > 0
+          ? u.interests
+          : prev.interests || [],
+        lastSeen: u.lastSeen || prev.lastSeen || new Date().toISOString(),
+      });
     }
   });
   const merged = Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  safeWrite(KEYS.users, merged.slice(0, 100));
+  safeWrite(KEYS.users, merged.slice(0, 150));
   return merged;
 }
 

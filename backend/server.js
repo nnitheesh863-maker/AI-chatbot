@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { HF_MODEL, isTokenConfigured } from "./config/huggingface.js";
 import chatRoutes from "./routes/chatRoutes.js";
 import messageRoutes from "./routes/messageRoutes.js";
+import adminRoutes from "./routes/adminRoutes.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -75,14 +76,14 @@ app.use(
       }
       return callback(new Error("CORS_ORIGIN_NOT_ALLOWED"));
     },
-    methods: ["GET", "POST", "OPTIONS"],
-    allowedHeaders: ["Content-Type"],
+    methods: ["GET", "POST", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
     maxAge: 600,
   })
 );
 
-// Body parsing with strict size limit
-app.use(express.json({ limit: "256kb" }));
+// Body parsing with strict size limit (allows small compressed profile avatars)
+app.use(express.json({ limit: "512kb" }));
 
 // Rate limiting on chat API to prevent abuse
 const chatLimiter = rateLimit({
@@ -101,6 +102,7 @@ const chatLimiter = rateLimit({
 app.use("/api/chat", chatLimiter);
 app.use("/api", chatRoutes);
 app.use("/api", messageRoutes);
+app.use("/api", adminRoutes);
 
 // API 404 handler
 app.use("/api", notFoundHandler);

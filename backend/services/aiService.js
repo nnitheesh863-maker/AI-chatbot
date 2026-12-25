@@ -1,6 +1,7 @@
 import dotenv from "dotenv";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildLiveTimeContext, gatherWebContext } from "./webService.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../.env") });
@@ -10,13 +11,27 @@ const DEFAULT_FALLBACK_MODEL = "nvidia/nemotron-3.5-lightning:free";
 const FAST_ATTEMPT_TIMEOUT_MS = 12000;
 const MAX_CONTEXT_TURNS = 16;
 
-const JARVIS_SYSTEM_PROMPT = [
+const BASE_SYSTEM_PROMPT = [
   "You are JARVIS AI, a fast, sharp, and helpful personal AI assistant.",
   "Answer immediately and clearly — no filler, no rambling, no preamble.",
   "Use short paragraphs, bullet points, and fenced code blocks with the language name when helpful.",
   "Keep explanations beginner-friendly yet accurate.",
+  "If live web search results are provided below, use them accurately and cite sources naturally.",
   "If you are uncertain about a fact, say so briefly instead of guessing.",
 ].join(" ");
+
+function buildUserContext(profile) {
+  if (!profile || typeof profile !== "object") return "";
+  const lines = [];
+  if (profile.name) lines.push(`- Name: ${String(profile.name).slice(0, 40)}`);
+  if (profile.location) lines.push(`- Location: ${String(profile.location).slice(0, 60)}`);
+  if (Array.isArray(profile.interests) && profile.interests.length > 0) {
+    lines.push(`- Interests: ${profile.interests.slice(0, 10).join(", ")}`);
+  }
+  if (profile.bio) lines.push(`- About: ${String(profile.bio).slice(0, 200)}`);
+  if (lines.length === 0) return "";
+  return `CURRENT USER PROFILE (tailor examples and suggestions naturally to what they like):\n${lines.join("\n")}`;
+}
 
 function getConfig() {
   const apiKey = (process.env.OPENROUTER_API_KEY || "").trim();
@@ -34,9 +49,6 @@ function createServiceError(message, statusCode, code) {
   return err;
 }
 
-/**
- * Strip any leaked <think>...</think> blocks so only the crisp final answer is shown.
- */
 function stripThinkTags(rawContent) {
   const cleaned = rawContent.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   return cleaned || rawContent.trim();
@@ -46,10 +58,6 @@ function redactSecret(text) {
   return String(text || "").replace(/sk-or-[A-Za-z0-9_-]+/g, "[REDACTED]");
 }
 
-/**
- * Map OpenRouter HTTP status codes to clear, safe, user-friendly errors
- * without leaking API keys or internal upstream secrets.
- */
 function mapHttpError(status, model) {
   if (status === 401) {
     return createServiceError(
@@ -100,9 +108,6 @@ function mapHttpError(status, model) {
   );
 }
 
-/**
- * Execute a single fast OpenRouter chat completion attempt.
- */
 async function callOpenRouterOnce({ apiKey, model, messages, temperature, appUrl, appName, disableReasoning, timeoutMs }) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -149,7 +154,6 @@ async function callOpenRouterOnce({ apiKey, model, messages, temperature, appUrl
       }
 
       const err = mapHttpError(response.status, model);
-      // Flag mandatory-reasoning rejections so we can gracefully fall back
       err.retryable =
         [404, 429, 500, 502, 503].includes(response.status) ||
         (response.status === 400 && lower.includes("reasoning"));
@@ -214,8 +218,11 @@ async function callOpenRouterOnce({ apiKey, model, messages, temperature, appUrl
 }
 
 /**
- * Send conversation messages to OpenRouter with reasoning/overthinking disabled
- * for instant, crisp replies and automatic fast fallback on rate limits or timeouts.
+ * Send conversation messages to OpenRouter with:
+ *  - Exact live real-world date & time grounding
+ *  - Optional lightweight web search / URL scraping for current-world queries
+ *  - User profile personalization (interests, bio, location)
+ *  - Reasoning disabled for fast replies + automatic fallback
  */
 export async function generateChatResponse(conversationMessages, options = {}) {
   const { apiKey, model, timeoutMs, appUrl, appName } = getConfig();
@@ -228,22 +235,26 @@ export async function generateChatResponse(conversationMessages, options = {}) {
     );
   }
 
-  // Trim very long chat histories to keep prompt latency low while preserving context
   const trimmedHistory = conversationMessages
     .slice(-MAX_CONTEXT_TURNS)
     .map(({ role, content }) => ({ role, content }));
 
+  const latestUserPrompt = trimmedHistory[trimmedHistory.length - 1]?.content || "";
+  const liveTimeBlock = buildLiveTimeContext(options.userTimezone, options.userLocalTime);
+  const userProfileBlock = buildUserContext(options.userProfile);
+  const webData = await gatherWebContext(latestUserPrompt);
+
+  const systemParts = [BASE_SYSTEM_PROMPT, liveTimeBlock];
+  if (userProfileBlock) systemParts.push(userProfileBlock);
+  if (webData.contextText) systemParts.push(webData.contextText);
+
   const messages = [
-    { role: "system", content: JARVIS_SYSTEM_PROMPT },
+    { role: "system", content: systemParts.join("\n\n") },
     ...trimmedHistory,
   ];
   const temperature = options.temperature ?? 0.6;
   const perAttemptMs = Math.min(timeoutMs, FAST_ATTEMPT_TIMEOUT_MS);
 
-  // Ordered fast-reply plan:
-  // 1. Primary model with reasoning disabled (zero overthinking delay)
-  // 2. Verified fast non-thinking fallback model with reasoning disabled
-  // 3. Final safety fallback on primary model without reasoning flag (for mandatory-reasoning endpoints)
   const attempts = [
     { model, disableReasoning: true },
     ...(model !== DEFAULT_FALLBACK_MODEL ? [{ model: DEFAULT_FALLBACK_MODEL, disableReasoning: true }] : []),
@@ -253,7 +264,7 @@ export async function generateChatResponse(conversationMessages, options = {}) {
   let lastError = null;
   for (const attempt of attempts) {
     try {
-      return await callOpenRouterOnce({
+      const reply = await callOpenRouterOnce({
         apiKey,
         model: attempt.model,
         messages,
@@ -263,9 +274,13 @@ export async function generateChatResponse(conversationMessages, options = {}) {
         disableReasoning: attempt.disableReasoning,
         timeoutMs: perAttemptMs,
       });
+      return {
+        ...reply,
+        usedWebSearch: webData.usedWebSearch,
+        sources: webData.sources,
+      };
     } catch (error) {
       lastError = error;
-      // Do not retry auth, billing, forbidden, or offline network errors
       if (!error?.retryable) {
         throw error;
       }

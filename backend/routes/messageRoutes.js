@@ -1,64 +1,25 @@
 import { Router } from "express";
+import {
+  listUsers,
+  upsertUser,
+  getInboxForUser,
+  getThreadMessages,
+  addDirectMessage,
+  normalizeKey,
+  cleanAvatarUrl,
+} from "../services/storeService.js";
 
 const router = Router();
 
-// In-memory store for active server sessions (frontend also mirrors to localStorage).
-// For permanent cross-device persistence on Vercel serverless, connect a database like Supabase/Redis.
-const users = new Map(); // userKey -> { key, name, lastSeen }
-const threads = new Map(); // sortedPairKey -> Array<{ id, fromKey, fromName, toKey, toName, text, timestamp }>
-
-const MAX_USERS = 200;
-const MAX_MESSAGES_PER_THREAD = 120;
-const MAX_NAME_LEN = 30;
-const MAX_TEXT_LEN = 1000;
-
-function normalizeKey(name) {
-  return String(name || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 32);
-}
-
-function cleanDisplayName(name) {
-  return String(name || "").replace(/\0/g, "").replace(/\s+/g, " ").trim();
-}
-
-function makeThreadKey(keyA, keyB) {
-  return [keyA, keyB].sort().join("__");
-}
-
-function upsertUser(rawName) {
-  const name = cleanDisplayName(rawName);
-  const key = normalizeKey(name);
-  if (!key || name.length < 2 || name.length > MAX_NAME_LEN) return null;
-
-  if (!users.has(key) && users.size >= MAX_USERS) {
-    const oldestKey = users.keys().next().value;
-    users.delete(oldestKey);
-  }
-  const existing = users.get(key);
-  const record = {
-    key,
-    name: existing?.name || name,
-    lastSeen: new Date().toISOString(),
-  };
-  users.set(key, record);
-  return record;
-}
-
-// GET /api/users — list registered operator names
+// GET /api/users — list all registered operator accounts (safe public profile fields)
 router.get("/users", (_req, res) => {
   res.status(200).json({
     success: true,
-    data: {
-      users: Array.from(users.values()).sort((a, b) => a.name.localeCompare(b.name)),
-    },
+    data: { users: listUsers() },
   });
 });
 
-// POST /api/users/register — register/ping an operator name
+// POST /api/users/register — register/ping an operator account
 router.post("/users/register", (req, res) => {
   const record = upsertUser(req.body?.name);
   if (!record) {
@@ -71,34 +32,65 @@ router.post("/users/register", (req, res) => {
     success: true,
     data: {
       user: record,
-      users: Array.from(users.values()).sort((a, b) => a.name.localeCompare(b.name)),
+      users: listUsers(),
     },
   });
 });
 
-// GET /api/messages/inbox?user=<key> — return all threads & summaries for a user
-router.get("/messages/inbox", (req, res) => {
-  const userKey = normalizeKey(req.query?.user);
-  if (!userKey) {
+// POST /api/users/profile — update normal user's profile picture, phone, email, bio, location & interests
+router.post("/users/profile", (req, res) => {
+  const body = req.body || {};
+  const targetName = body.originalName || body.name;
+  if (!targetName || !normalizeKey(targetName)) {
     return res.status(400).json({
       success: false,
-      error: { message: "Valid 'user' query parameter is required." },
+      error: { message: "A valid user name is required." },
     });
   }
 
-  const userThreads = [];
-  for (const [threadKey, msgs] of threads.entries()) {
-    if (!threadKey.split("__").includes(userKey)) continue;
-    userThreads.push({ threadKey, messages: msgs });
+  if (body.avatar !== undefined && cleanAvatarUrl(body.avatar) === null) {
+    return res.status(400).json({
+      success: false,
+      error: { message: "Profile image must be a PNG, JPEG, WebP, or GIF under 130 KB." },
+    });
+  }
+
+  const updated = upsertUser(targetName, {
+    name: body.name,
+    phone: body.phone,
+    email: body.email,
+    location: body.location,
+    bio: body.bio,
+    interests: body.interests,
+    ...(body.avatar !== undefined ? { avatar: body.avatar } : {}),
+  });
+
+  if (!updated) {
+    return res.status(400).json({
+      success: false,
+      error: { message: "Invalid profile details provided." },
+    });
   }
 
   return res.status(200).json({
     success: true,
     data: {
-      users: Array.from(users.values()),
-      threads: userThreads,
+      user: updated,
+      users: listUsers(),
     },
   });
+});
+
+// GET /api/messages/inbox?user=<key> — return all threads & users for an operator
+router.get("/messages/inbox", (req, res) => {
+  const inbox = getInboxForUser(req.query?.user);
+  if (!inbox) {
+    return res.status(400).json({
+      success: false,
+      error: { message: "Valid 'user' query parameter is required." },
+    });
+  }
+  return res.status(200).json({ success: true, data: inbox });
 });
 
 // GET /api/messages?user=<name>&friend=<name> — fetch 1-on-1 DM thread
@@ -111,63 +103,24 @@ router.get("/messages", (req, res) => {
       error: { message: "Both 'user' and 'friend' query parameters are required." },
     });
   }
-
-  const threadKey = makeThreadKey(userKey, friendKey);
   return res.status(200).json({
     success: true,
-    data: {
-      threadKey,
-      messages: threads.get(threadKey) || [],
-    },
+    data: getThreadMessages(userKey, friendKey),
   });
 });
 
 // POST /api/messages — send a direct message visible to both sender and recipient
 router.post("/messages", (req, res) => {
-  const from = upsertUser(req.body?.from);
-  const to = upsertUser(req.body?.to);
-  const text = String(req.body?.text || "").replace(/\0/g, "").trim();
-
-  if (!from || !to) {
+  const result = addDirectMessage(req.body?.from, req.body?.to, req.body?.text);
+  if (result.error) {
     return res.status(400).json({
       success: false,
-      error: { message: "Valid sender and recipient names are required (2–30 chars)." },
+      error: { message: result.error },
     });
   }
-  if (from.key === to.key) {
-    return res.status(400).json({
-      success: false,
-      error: { message: "Choose a friend other than yourself to send a message." },
-    });
-  }
-  if (!text || text.length > MAX_TEXT_LEN) {
-    return res.status(400).json({
-      success: false,
-      error: { message: `Message must be between 1 and ${MAX_TEXT_LEN} characters.` },
-    });
-  }
-
-  const threadKey = makeThreadKey(from.key, to.key);
-  const list = threads.get(threadKey) || [];
-  const msg = {
-    id: `dm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    fromKey: from.key,
-    fromName: from.name,
-    toKey: to.key,
-    toName: to.name,
-    text,
-    timestamp: new Date().toISOString(),
-  };
-
-  list.push(msg);
-  if (list.length > MAX_MESSAGES_PER_THREAD) {
-    list.splice(0, list.length - MAX_MESSAGES_PER_THREAD);
-  }
-  threads.set(threadKey, list);
-
   return res.status(201).json({
     success: true,
-    data: { threadKey, message: msg },
+    data: result,
   });
 });
 

@@ -149,10 +149,17 @@
           </svg>
           <span>Settings</span>
         </button>
+        <a class="sidebar-link" href="admin.html" id="admin-link">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+            <path d="m9 12 2 2 4-4" />
+          </svg>
+          <span>Admin Console</span>
+        </a>
       </div>
 
-      <!-- User Profile Section (Click to switch user) -->
-      <button class="sidebar__profile sidebar__profile--btn" id="profile-switch-btn" type="button" title="Switch operator profile">
+      <!-- User Profile Section (Click to edit profile / switch user) -->
+      <button class="sidebar__profile sidebar__profile--btn" id="profile-switch-btn" type="button" title="Edit profile or switch user">
         <div class="profile-avatar" id="profile-avatar" aria-hidden="true">U</div>
         <div class="profile-info">
           <span class="profile-name" id="profile-name">Operator</span>
@@ -518,6 +525,64 @@
       <div class="dm-footnote">
         Synced across user switches in this browser &amp; active server sessions (connect a database like Supabase for permanent cross-device sync).
       </div>
+    </div>
+  </div>
+
+  <!-- Profile Editor Modal (photo, phone, email, location, interests, bio) -->
+  <div class="modal-overlay" id="profile-modal" hidden role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+    <div class="modal-card modal-card--profile">
+      <div class="modal-card__header">
+        <h2 id="profile-modal-title">Your Profile</h2>
+        <button class="icon-btn" id="profile-close-btn" type="button" aria-label="Close profile editor">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <form class="profile-form" id="profile-form" novalidate>
+        <div class="profile-avatar-row">
+          <div class="profile-preview" id="profile-preview">U</div>
+          <div class="profile-avatar-actions">
+            <label class="pill-btn" for="profile-avatar-input">Upload Photo</label>
+            <input type="file" id="profile-avatar-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+            <button class="pill-btn" id="profile-remove-avatar-btn" type="button">Remove</button>
+          </div>
+        </div>
+
+        <div class="profile-grid">
+          <label class="profile-field">
+            <span>Display Name</span>
+            <input type="text" id="profile-edit-name" maxlength="30" required />
+          </label>
+          <label class="profile-field">
+            <span>Phone Number</span>
+            <input type="tel" id="profile-edit-phone" maxlength="24" placeholder="+91 98765 43210" />
+          </label>
+          <label class="profile-field">
+            <span>Email</span>
+            <input type="email" id="profile-edit-email" maxlength="80" placeholder="you@example.com" />
+          </label>
+          <label class="profile-field">
+            <span>Location</span>
+            <input type="text" id="profile-edit-location" maxlength="60" placeholder="Chennai, India" />
+          </label>
+        </div>
+
+        <label class="profile-field">
+          <span>Interests (comma-separated — helps JARVIS personalize answers)</span>
+          <input type="text" id="profile-edit-interests" maxlength="220" placeholder="AI, Web Dev, Cricket, Movies" />
+        </label>
+
+        <label class="profile-field">
+          <span>Short Bio</span>
+          <textarea id="profile-edit-bio" rows="2" maxlength="260" placeholder="Tell JARVIS a little about yourself…"></textarea>
+        </label>
+
+        <div class="profile-actions">
+          <button class="pill-btn" id="profile-switch-account-btn" type="button">Switch User</button>
+          <button class="auth-submit profile-save-btn" type="submit">Save Profile</button>
+        </div>
+      </form>
     </div>
   </div>
 

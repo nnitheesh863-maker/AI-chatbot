@@ -36,10 +36,11 @@ function buildTitleFromPrompt(text) {
 }
 
 export class ChatManager {
-  constructor({ getSettings, getCores, getUserKey }) {
+  constructor({ getSettings, getCores, getUserKey, getCurrentUser }) {
     this.getSettings = getSettings;
     this.getCores = getCores;
     this.getUserKey = getUserKey || (() => "guest");
+    this.getCurrentUser = getCurrentUser || (() => null);
     this.userKey = this.getUserKey();
     this.conversations = loadConversations(this.userKey);
     this.activeId = loadActiveConversationId(this.userKey);
@@ -107,11 +108,14 @@ export class ChatManager {
 
     this.messagesList.innerHTML = "";
     const lastIdx = conv.messages.length - 1;
+    const activeUser = this.getCurrentUser();
     conv.messages.forEach((msg, idx) => {
       const isLastAssistant = idx === lastIdx && msg.role === "assistant";
       const el = createMessageElement(msg, {
         isLastAssistant,
         onRegenerate: isLastAssistant ? () => this.regenerateLast() : null,
+        userName: activeUser?.name || "U",
+        userAvatar: activeUser?.avatar || "",
       });
       this.messagesList.appendChild(el);
     });
@@ -298,9 +302,20 @@ export class ChatManager {
     const contextMessages = this._buildContextPayload(conv);
     const settings = this.getSettings();
 
+    const activeUser = this.getCurrentUser();
     try {
       const reply = await sendChatMessage(contextMessages, {
         temperature: settings.temperature,
+        userName: activeUser?.name || "",
+        conversationId: conv.id,
+        userProfile: activeUser
+          ? {
+              name: activeUser.name,
+              location: activeUser.location || "",
+              bio: activeUser.bio || "",
+              interests: activeUser.interests || [],
+            }
+          : null,
       });
 
       const assistantMsg = {
@@ -309,6 +324,8 @@ export class ChatManager {
         content: reply.content,
         reasoning: reply.reasoning || null,
         model: reply.model || null,
+        usedWebSearch: Boolean(reply.usedWebSearch),
+        sources: Array.isArray(reply.sources) ? reply.sources : [],
         timestamp: new Date().toISOString(),
       };
 

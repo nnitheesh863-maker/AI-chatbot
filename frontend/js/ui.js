@@ -252,7 +252,15 @@ export function createMessageElement(message, options = {}) {
   const avatar = document.createElement("div");
   avatar.className = `message-avatar ${message.role === "user" ? "message-avatar--user" : "message-avatar--ai"}`;
   if (message.role === "user") {
-    avatar.textContent = "U";
+    if (options.userAvatar && options.userAvatar.startsWith("data:image/")) {
+      const img = document.createElement("img");
+      img.src = options.userAvatar;
+      img.alt = options.userName || "User";
+      img.className = "avatar-img";
+      avatar.appendChild(img);
+    } else {
+      avatar.textContent = (options.userName || "U").charAt(0).toUpperCase();
+    }
   } else {
     avatar.innerHTML = AI_ICON_SVG;
   }
@@ -282,6 +290,24 @@ export function createMessageElement(message, options = {}) {
     mdContainer.className = "md-content";
     mdContainer.innerHTML = renderMarkdown(message.content);
     bubble.appendChild(mdContainer);
+
+    if (Array.isArray(message.sources) && message.sources.length > 0) {
+      const srcWrap = document.createElement("div");
+      srcWrap.className = "source-chips";
+      message.sources.slice(0, 4).forEach((s) => {
+        if (!s?.url || !/^https?:\/\//i.test(s.url)) return;
+        const a = document.createElement("a");
+        a.className = "source-chip";
+        a.href = s.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = `↗ ${s.title || s.url}`;
+        srcWrap.appendChild(a);
+      });
+      if (srcWrap.children.length > 0) {
+        bubble.appendChild(srcWrap);
+      }
+    }
   }
 
   const meta = document.createElement("div");

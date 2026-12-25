@@ -68,9 +68,21 @@ export async function sendChatMessage(messages, options = {}) {
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
+    let userTimezone = "";
+    try {
+      userTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    } catch {
+      userTimezone = "";
+    }
+
     const payload = {
       messages: messages.map(({ role, content }) => ({ role, content })),
       ...(typeof options.temperature === "number" ? { temperature: options.temperature } : {}),
+      ...(options.userName ? { userName: options.userName } : {}),
+      ...(options.conversationId ? { conversationId: options.conversationId } : {}),
+      ...(options.userProfile ? { userProfile: options.userProfile } : {}),
+      userTimezone,
+      userLocalTime: new Date().toString(),
     };
 
     const res = await fetch(`${API_BASE}/chat`, {
@@ -108,6 +120,8 @@ export async function sendChatMessage(messages, options = {}) {
       content,
       reasoning: typeof body?.data?.reasoning === "string" ? body.data.reasoning : null,
       model: body?.data?.model || null,
+      usedWebSearch: Boolean(body?.data?.usedWebSearch),
+      sources: Array.isArray(body?.data?.sources) ? body.data.sources : [],
     };
   } catch (err) {
     if (err?.name === "AbortError") {

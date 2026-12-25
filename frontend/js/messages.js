@@ -161,7 +161,16 @@ export class MessagesManager {
 
     const avatar = document.createElement("span");
     avatar.className = "dm-notify-card__avatar";
-    avatar.textContent = (msg.fromName || "?").charAt(0).toUpperCase();
+    const senderProfile = loadUsers().find((u) => u.key === msg.fromKey);
+    if (senderProfile?.avatar && senderProfile.avatar.startsWith("data:image/")) {
+      const img = document.createElement("img");
+      img.src = senderProfile.avatar;
+      img.alt = msg.fromName;
+      img.className = "avatar-img";
+      avatar.appendChild(img);
+    } else {
+      avatar.textContent = (msg.fromName || "?").charAt(0).toUpperCase();
+    }
 
     const body = document.createElement("span");
     body.className = "dm-notify-card__body";
@@ -494,7 +503,15 @@ export class MessagesManager {
 
       const avatar = document.createElement("span");
       avatar.className = "dm-friend__avatar";
-      avatar.textContent = f.name.charAt(0).toUpperCase();
+      if (f.avatar && f.avatar.startsWith("data:image/")) {
+        const img = document.createElement("img");
+        img.src = f.avatar;
+        img.alt = f.name;
+        img.className = "avatar-img";
+        avatar.appendChild(img);
+      } else {
+        avatar.textContent = f.name.charAt(0).toUpperCase();
+      }
 
       const info = document.createElement("span");
       info.className = "dm-friend__info";
@@ -547,7 +564,18 @@ export class MessagesManager {
     }
 
     if (this.activeNameEl) this.activeNameEl.textContent = friend.name;
-    if (this.activeAvatarEl) this.activeAvatarEl.textContent = friend.name.charAt(0).toUpperCase();
+    if (this.activeAvatarEl) {
+      this.activeAvatarEl.innerHTML = "";
+      if (friend.avatar && friend.avatar.startsWith("data:image/")) {
+        const img = document.createElement("img");
+        img.src = friend.avatar;
+        img.alt = friend.name;
+        img.className = "avatar-img";
+        this.activeAvatarEl.appendChild(img);
+      } else {
+        this.activeAvatarEl.textContent = friend.name.charAt(0).toUpperCase();
+      }
+    }
     if (this.inputEl) this.inputEl.disabled = false;
     if (this.sendBtn) this.sendBtn.disabled = !this.inputEl?.value.trim();
 
