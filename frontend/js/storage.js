@@ -188,7 +188,23 @@ export function loadAllDirectThreads() {
 }
 
 export function saveAllDirectThreads(threadMap) {
-  return safeWrite(KEYS.directMessages, threadMap);
+  if (safeWrite(KEYS.directMessages, threadMap)) return true;
+  // Quota exceeded (common with multiple large base64 photos/voice notes):
+  // persist a compact metadata backup so localStorage never silently drops everything.
+  const compact = {};
+  for (const [tk, list] of Object.entries(threadMap || {})) {
+    if (!Array.isArray(list)) continue;
+    compact[tk] = list.slice(-40).map((m) => {
+      if (!m || typeof m !== "object") return m;
+      const { image, audio, ...rest } = m;
+      return {
+        ...rest,
+        ...(image ? { hasImage: true } : {}),
+        ...(audio ? { hasAudio: true } : {}),
+      };
+    });
+  }
+  return safeWrite(KEYS.directMessages, compact);
 }
 
 export function loadLastReadMap(userKey) {

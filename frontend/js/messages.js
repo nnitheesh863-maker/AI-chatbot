@@ -67,6 +67,32 @@ function isSafeAudioDataUrl(url) {
   );
 }
 
+const DOWNLOAD_ICON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+
+function downloadMediaDataUrl(dataUrl, prefix = "jarvis-media") {
+  try {
+    const [meta, b64] = String(dataUrl || "").split(",");
+    if (!meta || !b64) return false;
+    const mime = (meta.match(/^data:([^;]+);/i) || [])[1] || "application/octet-stream";
+    let ext = (mime.split("/")[1] || "bin").toLowerCase().replace("jpeg", "jpg").replace("x-wav", "wav");
+    if (!/^[a-z0-9]{2,5}$/.test(ext)) ext = "bin";
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = `${prefix}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function compressDmImage(file) {
   if (!file || !/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
     throw new Error("Please select a PNG, JPEG, WebP, or GIF image.");
@@ -146,6 +172,8 @@ export class MessagesManager {
     this.hasSeededUsers = false;
     this.seenIncomingIds = new Set();
     this.seenUserKeys = new Set();
+    this.threadsCache = loadAllDirectThreads();
+    this._lastRenderedThreadSig = "";
     this.typingMap = {}; // { [threadKey]: userKey }
     this.scheduledList = [];
     this.pendingImage = null;
@@ -203,9 +231,21 @@ export class MessagesManager {
     this.hasSeededUsers = true;
   }
 
+  _getThreads() {
+    if (!this.threadsCache || typeof this.threadsCache !== "object") {
+      this.threadsCache = loadAllDirectThreads();
+    }
+    return this.threadsCache;
+  }
+
+  _setThreads(map) {
+    this.threadsCache = map && typeof map === "object" ? map : {};
+    saveAllDirectThreads(this.threadsCache);
+  }
+
   _seedSeenMessages(onlyReadForUserKey = null) {
     this.seenIncomingIds.clear();
-    const threads = loadAllDirectThreads();
+    const threads = this._getThreads();
     const readMap = onlyReadForUserKey ? loadLastReadMap(onlyReadForUserKey) : {};
 
     for (const [threadKey, msgs] of Object.entries(threads)) {
@@ -374,6 +414,17 @@ export class MessagesManager {
         if (this.isOpen) this.renderFriends();
       }
       if (e.key.includes("jarvis_ai_direct_messages_")) {
+        const stored = loadAllDirectThreads();
+        for (const [tk, list] of Object.entries(stored)) {
+          if (Array.isArray(list) && list.length > 0) {
+            const cur = this.threadsCache[tk] || [];
+            // Avoid overwriting full in-memory media with compacted localStorage backups
+            const hasFullMedia = list.some((m) => m.image || m.audio);
+            if (hasFullMedia || list.length >= cur.length) {
+              this.threadsCache[tk] = list;
+            }
+          }
+        }
         this._checkForNewIncoming();
         this.updateUnreadBadge();
         if (this.isOpen) {
@@ -548,7 +599,7 @@ export class MessagesManager {
     const me = this.getCurrentUser();
     if (!me || !this.hasSeededSeen) return;
 
-    const threads = loadAllDirectThreads();
+    const threads = this._getThreads();
     const freshMessages = [];
 
     for (const msgs of Object.values(threads)) {
@@ -641,22 +692,22 @@ export class MessagesManager {
       }
 
       if (Array.isArray(json.data.threads)) {
-        const localMap = loadAllDirectThreads();
+        const liveMap = { ...this._getThreads() };
         const remoteThreadKeys = new Set();
         for (const remote of json.data.threads) {
           if (!remote?.threadKey || !Array.isArray(remote.messages)) continue;
           remoteThreadKeys.add(remote.threadKey);
-          localMap[remote.threadKey] = [...remote.messages].sort((a, b) =>
+          liveMap[remote.threadKey] = [...remote.messages].sort((a, b) =>
             String(a.timestamp).localeCompare(String(b.timestamp))
           );
         }
-        // Remove local cached threads for this user that no longer exist on the server
-        for (const tk of Object.keys(localMap)) {
+        // Remove cached threads for this user that no longer exist on the server
+        for (const tk of Object.keys(liveMap)) {
           if (tk.split("__").includes(me.key) && !remoteThreadKeys.has(tk)) {
-            delete localMap[tk];
+            delete liveMap[tk];
           }
         }
-        saveAllDirectThreads(localMap);
+        this._setThreads(liveMap);
       }
       if (json.data.typing && typeof json.data.typing === "object") {
         this.typingMap = { ...this._readLocalTypingMap(), ...json.data.typing };
@@ -687,7 +738,7 @@ export class MessagesManager {
   getFriends() {
     const me = this.getCurrentUser();
     if (!me) return [];
-    const threads = loadAllDirectThreads();
+    const threads = this._getThreads();
     const readMap = loadLastReadMap(me.key);
     return loadUsers()
       .filter((u) => u.key !== me.key)
@@ -798,6 +849,7 @@ export class MessagesManager {
       this._clearAttachments();
     }
     this.activeFriendKey = friendKey;
+    this._lastRenderedThreadSig = "";
     this._markRead(friendKey);
     this.paneEl?.classList.add("has-active-thread");
     this.renderFriends();
@@ -917,6 +969,7 @@ export class MessagesManager {
   }
 
   renderEmptyThread() {
+    this._lastRenderedThreadSig = "";
     if (this.activeNameEl) this.activeNameEl.textContent = "Select a person";
     if (this.activeAvatarEl) this.activeAvatarEl.textContent = "F";
     if (this.inputEl) this.inputEl.disabled = true;
@@ -963,11 +1016,16 @@ export class MessagesManager {
     this._renderScheduledBar();
 
     const threadKey = makeThreadKey(me.key, friend.key);
-    const msgs = Array.isArray(loadAllDirectThreads()[threadKey])
-      ? loadAllDirectThreads()[threadKey]
+    const msgs = Array.isArray(this._getThreads()[threadKey])
+      ? this._getThreads()[threadKey]
       : [];
 
     if (!this.threadEl) return;
+    const sig = `${threadKey}::${msgs.length}::${msgs.map((m) => `${m.id}:${m.image ? m.image.length : 0}:${m.audio ? m.audio.length : 0}`).join("|")}`;
+    if (sig === this._lastRenderedThreadSig) {
+      return;
+    }
+    this._lastRenderedThreadSig = sig;
     const wasNearBottom = this.threadEl.scrollHeight - this.threadEl.scrollTop - this.threadEl.clientHeight < 90;
     this.threadEl.innerHTML = "";
 
@@ -988,6 +1046,9 @@ export class MessagesManager {
       bubble.className = "dm-msg__bubble";
 
       if (msg.image && isSafeImageDataUrl(msg.image)) {
+        const imgWrap = document.createElement("div");
+        imgWrap.className = "dm-msg__image-wrap";
+
         const imgBtn = document.createElement("button");
         imgBtn.type = "button";
         imgBtn.className = "dm-msg__image-btn";
@@ -1005,7 +1066,21 @@ export class MessagesManager {
             box.hidden = false;
           }
         });
-        bubble.appendChild(imgBtn);
+
+        const dlBtn = document.createElement("button");
+        dlBtn.type = "button";
+        dlBtn.className = "dm-download-btn";
+        dlBtn.setAttribute("aria-label", "Download image");
+        dlBtn.innerHTML = `${DOWNLOAD_ICON_SVG}<span>Download</span>`;
+        dlBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const ok = downloadMediaDataUrl(msg.image, `jarvis-photo-${msg.id || Date.now()}`);
+          if (ok) showToast("Image downloaded.", "success");
+          else showToast("Could not download image.", "error");
+        });
+
+        imgWrap.append(imgBtn, dlBtn);
+        bubble.appendChild(imgWrap);
       }
 
       if (msg.audio && isSafeAudioDataUrl(msg.audio)) {
@@ -1445,11 +1520,11 @@ export class MessagesManager {
     };
     this.seenIncomingIds.add(localMsg.id);
 
-    const threads = loadAllDirectThreads();
-    const list = Array.isArray(threads[threadKey]) ? threads[threadKey] : [];
+    const threads = { ...this._getThreads() };
+    const list = Array.isArray(threads[threadKey]) ? [...threads[threadKey]] : [];
     list.push(localMsg);
     threads[threadKey] = list.slice(-120);
-    saveAllDirectThreads(threads);
+    this._setThreads(threads);
     this._markRead(friend.key);
     this.renderFriends();
     this.renderThread();
@@ -1472,16 +1547,23 @@ export class MessagesManager {
         const serverMsg = json?.data?.message;
         if (serverMsg?.id) {
           this.seenIncomingIds.add(serverMsg.id);
-          const updated = loadAllDirectThreads();
-          const uList = updated[threadKey] || [];
+          const updated = { ...this._getThreads() };
+          const uList = Array.isArray(updated[threadKey]) ? [...updated[threadKey]] : [];
           const idx = uList.findIndex((m) => m.id === localMsg.id);
           if (idx >= 0) uList[idx] = serverMsg;
           updated[threadKey] = uList;
-          saveAllDirectThreads(updated);
+          this._setThreads(updated);
         }
+      } else {
+        let errText = `Failed to send message (HTTP ${res.status}).`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.error?.message) errText = errJson.error.message;
+        } catch {}
+        showToast(errText, "error");
       }
     } catch {
-      // Saved locally even if server isn't reachable
+      showToast("Network error — message saved locally only.", "error");
     }
   }
 }

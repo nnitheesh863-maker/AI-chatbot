@@ -2323,10 +2323,16 @@ kbd {
   50% { box-shadow: 0 0 0 6px rgba(248, 113, 113, 0); }
 }
 
+.dm-msg__image-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 4px;
+}
+
 .dm-msg__image-btn {
   display: block;
   padding: 0;
-  margin-bottom: 4px;
   border-radius: 10px;
   overflow: hidden;
   cursor: zoom-in;
@@ -2338,6 +2344,32 @@ kbd {
   max-height: 240px;
   object-fit: cover;
   border-radius: 10px;
+}
+
+.dm-download-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cyan);
+  background: rgba(16, 249, 178, 0.1);
+  border: 1px solid rgba(16, 249, 178, 0.32);
+  transition: background 0.16s ease, color 0.16s ease, transform 0.14s ease;
+}
+
+.dm-download-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+.dm-download-btn:hover {
+  background: rgba(16, 249, 178, 0.22);
+  color: #ecfdf5;
+  transform: translateY(-1px);
 }
 
 .dm-msg__voice {
@@ -3026,13 +3058,27 @@ kbd {
   background: rgba(1, 5, 4, 0.92);
 }
 
-.image-lightbox__close {
+.image-lightbox__actions {
   position: fixed;
   top: 20px;
   right: 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 141;
+}
+
+.image-lightbox__close,
+.image-lightbox__download {
+  position: static;
   background: rgba(16, 249, 178, 0.14);
   border: 1px solid rgba(16, 249, 178, 0.38);
   color: #fff;
+}
+
+.image-lightbox__download:hover {
+  background: rgba(16, 249, 178, 0.28);
+  color: #ecfdf5;
 }
 
 .image-lightbox__img {

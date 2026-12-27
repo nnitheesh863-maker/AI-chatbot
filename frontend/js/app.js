@@ -344,7 +344,37 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (file && file.type.startsWith("image/")) attachImageFile(file);
   });
 
-  // Lightbox close handlers
+  // Lightbox download & close handlers
+  document.getElementById("lightbox-download-btn")?.addEventListener("click", () => {
+    const imgEl = document.getElementById("lightbox-img");
+    const src = imgEl?.src || "";
+    if (!src) return;
+    const mimeMatch = src.match(/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i);
+    const ext = mimeMatch ? mimeMatch[1].toLowerCase().replace("jpeg", "jpg") : "png";
+    try {
+      const a = document.createElement("a");
+      a.download = `jarvis-photo-${Date.now()}.${ext}`;
+      if (src.startsWith("data:")) {
+        const [meta, b64] = src.split(",");
+        const mime = (meta.match(/data:([^;]+);/) || [])[1] || "image/png";
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        a.href = blobUrl;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+      } else {
+        a.href = src;
+        a.click();
+      }
+      showToast("Image downloaded.", "success");
+    } catch {
+      showToast("Could not download image.", "error");
+    }
+  });
   document.getElementById("lightbox-close-btn")?.addEventListener("click", () => {
     if (lightbox) lightbox.hidden = true;
   });
