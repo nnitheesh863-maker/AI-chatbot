@@ -361,7 +361,7 @@ export function buildLiveTimeContext(clientTimeZone = "", clientLocalTime = "", 
 
   lines.push(
     "STRICT DATE/DAY RULES:",
-    `- If asked "current day", "what day is it", or "today's day", answer directly: "Today is ${calendar.weekday}, ${calendar.today}."`,
+    `- If asked "current day", "what day is it", or "today's day", answer directly: "Today is ${calendar.today}."`,
     "- Never claim you lack access to real-time date/time and never mention an outdated training cutoff year.",
     "- Use the exact yesterday/tomorrow/day-after-tomorrow values above without recalculating them incorrectly."
   );
@@ -704,6 +704,119 @@ async function scrapeDirectUrl(rawUrl) {
   }
 }
 
+const CURRENT_FACT_TRIGGER = /\b(current|currently|who is|who's|incumbent|now|present|chief minister|cm of|prime minister|pm of|president of|governor of|minister of|ceo of|leader of|mayor of|chairman of|captain of|coach of|king of|pope|winner of|champion|owner of|latest|today|2026|2027)\b/i;
+
+const INFOBOX_FIELDS = [
+  "incumbent",
+  "incumbent_since",
+  "incumbentsince",
+  "officeholder",
+  "office_holder",
+  "leader_name",
+  "leader_name1",
+  "ceo",
+  "president",
+  "prime_minister",
+  "chief_minister",
+  "governor",
+  "chairperson",
+  "chairman",
+  "head_coach",
+  "coach",
+  "captain",
+  "manager",
+  "owner",
+  "key_people",
+  "term_start",
+  "party",
+  "status",
+];
+
+function cleanWikiMarkup(raw) {
+  return decodeHtmlEntities(
+    String(raw || "")
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, " ")
+      .replace(/<ref[^>]*\/>/gi, " ")
+      .replace(/<br\s*\/?>/gi, ", ")
+      .replace(/\{\{[^{}]*\}\}/g, " ")
+      .replace(/\[\[(?:[^\]|]*\|)?([^\]]+)\]\]/g, "$1")
+      .replace(/'''?/g, "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+  ).slice(0, 160);
+}
+
+/**
+ * Fetch live Wikipedia lead infobox fields (incumbent, since, CEO, leader, etc.)
+ * + concise REST summary for a single Wikipedia article title.
+ */
+async function fetchWikipediaFact(articleTitle) {
+  const cleanTitle = decodeURIComponent(String(articleTitle || "").replace(/_/g, " ")).trim();
+  if (!cleanTitle) return null;
+  const cacheKey = `wikifact:${cleanTitle.toLowerCase()}`;
+  const cached = getCached(cacheKey);
+  if (cached) return cached;
+
+  const encoded = encodeURIComponent(cleanTitle.replace(/\s+/g, "_"));
+  const [summaryRes, revRes] = await Promise.allSettled([
+    fetchWithTimeout(`https://en.wikipedia.org/api/rest_v1/page/summary/${encoded}`, 3400, {
+      "User-Agent": "JarvisAI/2.0 (live fact verification)",
+    }),
+    fetchWithTimeout(
+      `https://en.wikipedia.org/w/api.php?action=query&prop=revisions&rvprop=content&rvslots=main&rvsection=0&titles=${encoded}&format=json&formatversion=2`,
+      3600,
+      { "User-Agent": "JarvisAI/2.0 (live fact verification)" }
+    ),
+  ]);
+
+  let summary = "";
+  let pageUrl = `https://en.wikipedia.org/wiki/${encoded}`;
+  if (summaryRes.status === "fulfilled" && summaryRes.value?.ok) {
+    try {
+      const json = await summaryRes.value.json();
+      if (json?.extract) summary = String(json.extract).slice(0, 380);
+      if (json?.content_urls?.desktop?.page) pageUrl = json.content_urls.desktop.page;
+    } catch {}
+  }
+
+  const infoboxFacts = [];
+  if (revRes.status === "fulfilled" && revRes.value?.ok) {
+    try {
+      const json = await revRes.value.json();
+      const wikitext = json?.query?.pages?.[0]?.revisions?.[0]?.slots?.main?.content || "";
+      if (wikitext) {
+        const seen = new Set();
+        for (const field of INFOBOX_FIELDS) {
+          const rx = new RegExp(`^\\|\\s*${field}\\s*=\\s*(.+)$`, "im");
+          const m = wikitext.match(rx);
+          if (!m) continue;
+          const val = cleanWikiMarkup(m[1]);
+          if (val && !seen.has(field)) {
+            seen.add(field);
+            infoboxFacts.push(`${field}: ${val}`);
+          }
+          if (infoboxFacts.length >= 6) break;
+        }
+      }
+    } catch {}
+  }
+
+  if (!summary && infoboxFacts.length === 0) return null;
+
+  const lines = [`WIKIPEDIA LIVE (${cleanTitle}):`];
+  if (infoboxFacts.length > 0) {
+    lines.push(`- Infobox (current): ${infoboxFacts.join(" | ")}`);
+  }
+  if (summary) {
+    lines.push(`- Summary: ${summary}`);
+  }
+  const result = { title: `${cleanTitle} - Wikipedia`, url: pageUrl, text: lines.join("\n") };
+  setCached(cacheKey, result, 180 * 1000);
+  return result;
+}
+
 async function searchDuckDuckGo(query) {
   const endpoints = [
     `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query.slice(0, 180))}`,
@@ -717,17 +830,21 @@ async function searchDuckDuckGo(query) {
       const html = await res.text();
 
       const results = [];
-      const blockRegex = /<a[^>]*class="(?:result__a|result-link)"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:class="(?:result__snippet|result-snippet)"[^>]*>([\s\S]*?)<\/(?:a|div|span|td)>)?/gi;
-      let match;
+      const linkRegex = /<a[^>]*class="(?:result__a|result-link)"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+      const snippets = [...html.matchAll(/class="(?:result__snippet|result-snippet)"[^>]*>([\s\S]*?)<\/(?:a|div|span|td)>/gi)]
+        .map((m) => stripTags(m[1]).slice(0, 280));
 
-      while ((match = blockRegex.exec(html)) !== null && results.length < 4) {
+      let match;
+      let idx = 0;
+      while ((match = linkRegex.exec(html)) !== null && results.length < 4) {
         let href = decodeHtmlEntities(match[1]);
         const uddg = href.match(/[?&]uddg=([^&]+)/);
         if (uddg) {
           try { href = decodeURIComponent(uddg[1]); } catch {}
         }
         const title = stripTags(match[2]).slice(0, 120);
-        const snippet = stripTags(match[3] || "").slice(0, 280);
+        const snippet = snippets[idx] || "";
+        idx++;
         if (title && isSafePublicUrl(href)) {
           results.push({ title, url: href, snippet });
         }
@@ -743,29 +860,81 @@ async function searchDuckDuckGo(query) {
 
 async function searchWikipediaSummary(query) {
   try {
-    const searchUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(query.slice(0, 120))}&limit=2&format=json`;
-    const res = await fetchWithTimeout(searchUrl, 3200);
+    const cleaned = query
+      .replace(/\b(who is|who's|what is|tell me|current|currently|the|right now|today)\b/gi, " ")
+      .replace(/[?.!]+/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const searchUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent((cleaned || query).slice(0, 120))}&limit=2&format=json`;
+    const res = await fetchWithTimeout(searchUrl, 3200, {
+      "User-Agent": "JarvisAI/2.0 (live fact verification)",
+    });
     if (!res.ok) return [];
     const data = await res.json();
     const titles = Array.isArray(data?.[1]) ? data[1] : [];
-    const urls = Array.isArray(data?.[3]) ? data[3] : [];
     if (!titles.length) return [];
 
-    const summaryRes = await fetchWithTimeout(
-      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(titles[0])}`,
-      3200
-    );
-    if (!summaryRes.ok) return [];
-    const summary = await summaryRes.json();
-    if (!summary?.extract) return [];
-    return [{
-      title: summary.title || titles[0],
-      url: summary.content_urls?.desktop?.page || urls[0] || "https://en.wikipedia.org/",
-      snippet: String(summary.extract).slice(0, 420),
-    }];
+    const facts = await Promise.all(titles.slice(0, 2).map((t) => fetchWikipediaFact(t)));
+    return facts.filter(Boolean).map((f) => ({
+      title: f.title,
+      url: f.url,
+      snippet: f.text,
+    }));
   } catch {
     return [];
   }
+}
+
+/**
+ * Run DuckDuckGo search + automatically pull live Wikipedia infobox/summary
+ * for up to 2 Wikipedia articles in the results so officeholders & current facts
+ * are verified directly from primary structured live data.
+ */
+async function fetchCrossVerifiedWebFacts(query) {
+  let results = await searchDuckDuckGo(query);
+  const wikiTitles = [];
+  const seenWiki = new Set();
+
+  for (const r of results) {
+    const wm = r.url.match(/^https?:\/\/en\.wikipedia\.org\/wiki\/([^#?]+)/i);
+    if (wm && !seenWiki.has(wm[1].toLowerCase())) {
+      seenWiki.add(wm[1].toLowerCase());
+      wikiTitles.push(wm[1]);
+      if (wikiTitles.length >= 2) break;
+    }
+  }
+
+  let wikiFacts = [];
+  if (wikiTitles.length > 0) {
+    wikiFacts = (await Promise.all(wikiTitles.map((t) => fetchWikipediaFact(t)))).filter(Boolean);
+  } else if (results.length === 0) {
+    const fallback = await searchWikipediaSummary(query);
+    if (fallback.length === 0) return null;
+    results = fallback;
+  }
+
+  const blocks = [];
+  const sources = [];
+
+  if (wikiFacts.length > 0) {
+    blocks.push(...wikiFacts.map((f) => f.text));
+    wikiFacts.forEach((f) => sources.push({ title: f.title, url: f.url }));
+  }
+
+  if (results.length > 0) {
+    blocks.push(
+      `LIVE WEB SEARCH RESULTS:\n${results
+        .map((r, i) => `[${i + 1}] ${r.title}\nURL: ${r.url}${r.snippet ? `\nSnippet: ${r.snippet}` : ""}`)
+        .join("\n\n")}`
+    );
+    results.forEach((r) => sources.push({ title: r.title, url: r.url }));
+  }
+
+  if (blocks.length === 0) return null;
+  return {
+    contextText: blocks.join("\n\n"),
+    sources,
+  };
 }
 
 function isPureDateTimeQuery(prompt) {
@@ -820,33 +989,22 @@ export async function gatherWebContext(prompt, options = {}) {
   }
 
   // 5. Live Multi-Source News (Google News RSS + BBC World RSS)
-  if (NEWS_TRIGGER.test(text)) {
+  // Also run in parallel for ANY "who is / current / officeholder" question so breaking changes are cross-checked!
+  const isCurrentFactQuery = !urlMatch && CURRENT_FACT_TRIGGER.test(text);
+  const shouldFetchNews = NEWS_TRIGGER.test(text) || isCurrentFactQuery;
+  if (shouldFetchNews) {
     categories.push("news_rss");
     tasks.push(fetchLiveNews(text, options));
   }
 
-  // 6. General Web Search (when no explicit URL or specialized data already covers everything,
-  // or alongside specific topic news queries for richer context)
-  const isSpecificNews = categories.includes("news_rss") && extractNewsTopic(text).length >= 3;
+  // 6. Cross-Verified Web Search + Live Wikipedia Infobox/Summary
   const needsGeneralSearch =
     !urlMatch &&
-    ((REALTIME_TRIGGER.test(text) && tasks.length === 0) || isSpecificNews);
+    (isCurrentFactQuery || (REALTIME_TRIGGER.test(text) && !categories.includes("weather") && !categories.includes("crypto") && !categories.includes("exchange_rates")));
 
   if (needsGeneralSearch) {
     categories.push("web_search");
-    tasks.push(
-      (async () => {
-        let results = await searchDuckDuckGo(text);
-        if (results.length === 0) results = await searchWikipediaSummary(text);
-        if (results.length === 0) return null;
-        return {
-          contextText: `LIVE WEB SEARCH RESULTS:\n${results
-            .map((r, i) => `[${i + 1}] ${r.title}\nURL: ${r.url}${r.snippet ? `\nSnippet: ${r.snippet}` : ""}`)
-            .join("\n\n")}`,
-          sources: results.map(({ title, url }) => ({ title, url })),
-        };
-      })()
-    );
+    tasks.push(fetchCrossVerifiedWebFacts(text));
   }
 
   if (tasks.length === 0) {
@@ -869,9 +1027,13 @@ export async function gatherWebContext(prompt, options = {}) {
     }
   }
 
+  const contextHeader = contextBlocks.length > 0
+    ? "CROSS-VERIFIED LIVE REAL-WORLD DATA (COMPARE ALL SOURCES & TRUST THE MOST RECENT FACTS OVER YOUR TRAINING MEMORY):\n\n"
+    : "";
+
   return {
-    contextText: contextBlocks.join("\n\n"),
-    sources: sources.slice(0, 5),
+    contextText: contextHeader + contextBlocks.join("\n\n"),
+    sources: sources.slice(0, 6),
     usedWebSearch: contextBlocks.length > 0,
     categories,
   };

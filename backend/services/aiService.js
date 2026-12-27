@@ -31,6 +31,7 @@ const BASE_SYSTEM_PROMPT = [
   "Treat those exact dates, weekday, month, year, and time as absolute ground truth — overriding any older training cutoff.",
   "When asked about the current day, today, yesterday, tomorrow, or the time, state the exact weekday/date/time confidently and never say you lack real-time access.",
   "When LIVE NEWS HEADLINES are provided below, summarize the most recent real-world stories clearly with crisp bullet points, source names, and how recent they are (e.g., 2h ago) — never invent or fabricate news.",
+  "CRITICAL FACT-COMPARISON RULE: Whenever Wikipedia Live Infobox, Wikipedia Summaries, Web Search Results, and Live News Headlines are provided below, compare ALL of them together and trust the MOST RECENT verified live source 100% — even if it contradicts your older training memory. Never state a former officeholder, outdated leader, or old event as current.",
   "If live web search results are provided below, use them accurately and cite sources naturally.",
   "If you are uncertain about a fact not present in live context, say so briefly instead of guessing.",
 ].join(" ");
