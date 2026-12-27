@@ -1,13 +1,13 @@
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HF_MODEL, isTokenConfigured } from "./config/huggingface.js";
 import chatRoutes from "./routes/chatRoutes.js";
 import messageRoutes from "./routes/messageRoutes.js";
 import adminRoutes from "./routes/adminRoutes.js";
+import { chatRateLimiter } from "./middleware/rateLimiter.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -86,20 +86,7 @@ app.use(
 app.use(express.json({ limit: "3mb" }));
 
 // Rate limiting on chat API to prevent abuse
-const chatLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    error: {
-      message: "Too many requests. Please wait a minute before sending more messages.",
-    },
-  },
-});
-
-app.use("/api/chat", chatLimiter);
+app.use("/api/chat", chatRateLimiter);
 app.use("/api", chatRoutes);
 app.use("/api", messageRoutes);
 app.use("/api", adminRoutes);

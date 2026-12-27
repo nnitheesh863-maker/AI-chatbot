@@ -270,6 +270,43 @@ export async function deleteUserByKey(rawKey) {
 // Per-User AI Conversations & Persistent Chat History
 // ============================================================================
 
+function sanitizeSourceList(list, limit = 8) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((s) => s && typeof s.url === "string" && /^https?:\/\//i.test(s.url))
+    .slice(0, limit)
+    .map((s) => ({
+      title: cleanText(s.title || s.domain || s.url, 160),
+      url: s.url.slice(0, 500),
+      domain: cleanText(s.domain || "", 80),
+      publishedAt: typeof s.publishedAt === "string" ? s.publishedAt.slice(0, 40) : null,
+      updatedAt: typeof s.updatedAt === "string" ? s.updatedAt.slice(0, 40) : null,
+      retrievedAt: typeof s.retrievedAt === "string" ? s.retrievedAt.slice(0, 40) : null,
+      sourceType: cleanText(s.sourceType || "web", 32),
+      reliability: cleanText(s.reliability || "standard", 24),
+    }));
+}
+
+function sanitizeIntelligence(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const cmp = raw.comparison && typeof raw.comparison === "object" ? raw.comparison : {};
+  return {
+    category: cleanText(raw.category || "GENERAL_KNOWLEDGE", 40),
+    retrievalStatus: cleanText(raw.retrievalStatus || "skipped", 24),
+    retrievedCount: Number.isFinite(Number(raw.retrievedCount)) ? Math.min(20, Math.max(0, Number(raw.retrievedCount))) : 0,
+    retrievedAt: typeof raw.retrievedAt === "string" ? raw.retrievedAt.slice(0, 40) : null,
+    verificationNote: cleanText(raw.verificationNote || "", 260),
+    comparison: {
+      applicable: Boolean(cmp.applicable),
+      status: cleanText(cmp.status || "not_applicable", 32),
+      comparisonNote: cleanText(cmp.comparisonNote || "", 260),
+      historicalSources: sanitizeSourceList(cmp.historicalSources, 4),
+      currentSources: sanitizeSourceList(cmp.currentSources, 5),
+    },
+    sources: sanitizeSourceList(raw.sources, 8),
+  };
+}
+
 function sanitizeConversationMessages(messages) {
   if (!Array.isArray(messages)) return [];
   return messages
@@ -280,6 +317,7 @@ function sanitizeConversationMessages(messages) {
         typeof m.image === "string" &&
         m.image.length <= 420_000 &&
         /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(m.image);
+      const intelligence = sanitizeIntelligence(m.intelligence);
       return {
         id: cleanText(m.id || `msg_${Date.now()}`, 64),
         role: m.role,
@@ -288,7 +326,8 @@ function sanitizeConversationMessages(messages) {
         ...(m.model ? { model: cleanText(m.model, 100) } : {}),
         ...(m.isError ? { isError: true } : {}),
         ...(m.usedWebSearch ? { usedWebSearch: true } : {}),
-        ...(Array.isArray(m.sources) ? { sources: m.sources.slice(0, 5) } : {}),
+        ...(Array.isArray(m.sources) ? { sources: sanitizeSourceList(m.sources, 8) } : {}),
+        ...(intelligence ? { intelligence } : {}),
         timestamp: m.timestamp || new Date().toISOString(),
       };
     });

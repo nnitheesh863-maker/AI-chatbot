@@ -126,6 +126,7 @@ export async function sendChatMessage(messages, options = {}) {
       model: body?.data?.model || null,
       usedWebSearch: Boolean(body?.data?.usedWebSearch),
       sources: Array.isArray(body?.data?.sources) ? body.data.sources : [],
+      intelligence: body?.data?.intelligence && typeof body.data.intelligence === "object" ? body.data.intelligence : null,
     };
   } catch (err) {
     if (err?.name === "AbortError") {

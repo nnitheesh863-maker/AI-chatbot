@@ -1,8 +1,12 @@
 import { generateChatResponse } from "../services/aiService.js";
 import { validateChatRequest } from "../utils/validators.js";
-import { HF_MODEL, HF_PROVIDER, isTokenConfigured } from "../config/huggingface.js";
+import { HF_MODEL, HF_PROVIDER, isTokenConfigured, isOpenRouterConfigured, isGroqConfigured, isMistralConfigured } from "../config/huggingface.js";
 import { getUser, recordAiInteraction } from "../services/storeService.js";
-import { getLiveTimeSnapshot, gatherWebContext } from "../services/webService.js";
+import { getLiveTimeSnapshot } from "../utils/dateUtils.js";
+import { classifyQuery } from "../services/queryClassifier.js";
+import { scrapeForClassification } from "../services/webScraperService.js";
+import { buildHistoricalComparison } from "../services/comparisonService.js";
+import { fetchMarketQuote, isTwelveDataConfigured } from "../services/twelveDataService.js";
 import { getMongoStatus } from "../config/mongodb.js";
 
 /**
@@ -66,7 +70,10 @@ export async function handleChat(req, res, next) {
         role: reply.role,
         content: reply.content,
         model: reply.model,
+        ...(reply.provider ? { provider: reply.provider } : {}),
+        ...(reply.usedFallback ? { usedFallback: true } : {}),
         ...(reply.usedWebSearch ? { usedWebSearch: true, sources: reply.sources } : {}),
+        ...(reply.intelligence ? { intelligence: reply.intelligence } : {}),
       },
     });
   } catch (error) {
@@ -102,21 +109,68 @@ export async function handleLiveScrape(req, res, next) {
     }
     const location = typeof req.query?.location === "string" ? req.query.location.slice(0, 60) : "";
     const tz = typeof req.query?.tz === "string" ? req.query.tz.slice(0, 64) : "";
-    const [time, web] = await Promise.all([
+    const classification = classifyQuery(query);
+    const [time, scrapeResult] = await Promise.all([
       Promise.resolve(getLiveTimeSnapshot(tz, query)),
-      gatherWebContext(query, { userLocation: location }),
+      scrapeForClassification(classification, { userLocation: location, userTimezone: tz }),
     ]);
+    const comparison = buildHistoricalComparison(classification, scrapeResult.sources);
+    const cleanSources = scrapeResult.sources.map(({ _era, ...rest }) => rest);
 
     return res.status(200).json({
       success: true,
       data: {
         query,
         time,
-        usedWebSearch: web.usedWebSearch,
-        categories: web.categories,
-        sources: web.sources,
-        context: web.contextText,
+        classification: classification.category,
+        retrievalStatus: scrapeResult.status,
+        usedWebSearch: scrapeResult.status === "success",
+        categories: scrapeResult.categories,
+        sources: cleanSources,
+        comparison: {
+          applicable: comparison.applicable,
+          status: comparison.status,
+          comparisonNote: comparison.comparisonNote,
+          historicalCount: comparison.historicalSources.length,
+          currentCount: comparison.currentSources.length,
+        },
+        context: scrapeResult.contextText,
       },
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+/**
+ * GET /api/live/market?symbol=AAPL
+ * Returns real-time stock, crypto, commodity, or forex quote from Twelve Data API.
+ */
+export async function handleLiveMarket(req, res, next) {
+  try {
+    if (!isTwelveDataConfigured()) {
+      return res.status(503).json({
+        success: false,
+        error: { message: "Twelve Data API key is not configured on the server." },
+      });
+    }
+    const symbol = typeof req.query?.symbol === "string" ? req.query.symbol.trim().slice(0, 20) : "";
+    if (!symbol) {
+      return res.status(400).json({
+        success: false,
+        error: { message: "Query parameter 'symbol' is required (e.g., AAPL, BTC/USD, USD/INR, XAU/USD)." },
+      });
+    }
+    const quote = await fetchMarketQuote(symbol);
+    if (!quote) {
+      return res.status(404).json({
+        success: false,
+        error: { message: `No live market data found for symbol '${symbol}'.` },
+      });
+    }
+    return res.status(200).json({
+      success: true,
+      data: quote,
     });
   } catch (error) {
     return next(error);
@@ -137,6 +191,13 @@ export async function handleHealth(_req, res) {
       model: HF_MODEL,
       provider: HF_PROVIDER,
       configured: isTokenConfigured(),
+      marketDataConfigured: isTwelveDataConfigured(),
+      providers: {
+        openrouter: isOpenRouterConfigured(),
+        groq: isGroqConfigured(),
+        mistral: isMistralConfigured(),
+        twelvedata: isTwelveDataConfigured(),
+      },
       database,
       timestamp: new Date().toISOString(),
     },

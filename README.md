@@ -115,49 +115,73 @@ Generates `blender/jarvis_core.blend` (lighting, camera, 240-frame spin keyframe
   <img src="assets/readme/jarvis-architecture.svg" alt="JARVIS AI End-to-End Secure Request Pipeline" width="100%" />
 </div>
 
-### Project Structure
+### Project Structure (Cleanly Aligned `frontend/` & `backend/`)
 
 ```text
 Ai-jarviss/
-├── api/
-│   └── index.js                 # Vercel Serverless Function entrypoint (exports Express app)
-├── assets/
-│   └── readme/                  # Animated 3D SVG visuals for README showcase
-│       ├── jarvis-hero-banner.svg
-│       ├── jarvis-3d-states.svg
-│       └── jarvis-architecture.svg
-├── blender/
-│   ├── generate_jarvis_core.py  # Blender 3.6+/4.x Python script (.blend + .glb export)
-│   └── build_jarvis_glb.mjs     # Procedural Node.js glTF 2.0 binary generator
-├── frontend/
-│   ├── index.html               # App shell, welcome stage, chat viewport & modals
+├── frontend/                     # Complete UI & browser client (zero secrets)
+│   ├── index.html                # Main chat shell, welcome stage, profile & DM modals
+│   ├── admin.html                # Admin Console & full user dossier dashboard
+│   ├── assets/
+│   │   ├── arc-reactor.svg       # Chrome tab favicon & brand emblem
+│   │   └── jarvis_core.glb       # 3D Neural Arc Core (glTF 2.0 binary)
 │   ├── css/
-│   │   ├── style.css            # Design system tokens, glassmorphism & markdown styles
-│   │   ├── animations.css       # Keyframes, sonar waves & reduced-motion rules
-│   │   └── responsive.css       # Mobile drawer & tablet breakpoints
-│   ├── js/
-│   │   ├── app.js               # Bootstrap, events, HUD toggle & shortcuts
-│   │   ├── chat.js              # Conversation state, context window & typewriter reveal
-│   │   ├── api.js               # Express REST client (auto-detects local / Vercel origin)
-│   │   ├── storage.js           # Safe localStorage persistence helpers
-│   │   ├── ui.js                # DOM rendering, history grouping, modals & toasts
-│   │   ├── markdown.js          # XSS-safe markdown renderer & code highlighter
-│   │   └── core3d.js            # Zero-dependency WebGL GLB renderer & ambient particles
-│   └── assets/
-│       └── jarvis_core.glb      # Real 3D Neural Arc Core (glTF 2.0 binary)
-├── backend/
+│   │   ├── style.css             # Doomsday theme, glassmorphism & intel verification UI
+│   │   ├── preloader.css         # 3D boot loader (1% -> 100%)
+│   │   ├── admin.css             # Admin Console styles
+│   │   ├── animations.css        # Keyframes, sonar waves & reduced-motion rules
+│   │   └── responsive.css        # Mobile drawer & tablet breakpoints
+│   └── js/
+│       ├── app.js                # Bootstrap, events, HUD toggle & shortcuts
+│       ├── chat.js               # Conversation state, context window & server sync
+│       ├── api.js                # Express REST client
+│       ├── ui.js                 # DOM rendering, intel/source panels & toasts
+│       ├── markdown.js           # XSS-safe markdown renderer & code highlighter
+│       ├── core3d.js             # WebGL GLB renderer & ambient particles
+│       ├── preloader.js          # 60fps 3D vortex boot animation
+│       ├── messages.js           # Instagram-style friend DMs & notifications
+│       ├── profile.js            # Instagram-style profile & avatar compressor
+│       ├── admin.js              # Admin Console & user dossier controller
+│       └── storage.js            # Safe per-user localStorage helpers
+│
+├── backend/                      # Secure Express REST API, scrapers & AI orchestration
+│   ├── server.js                 # Express entrypoint, CORS, Helmet & rate limiting
+│   ├── .env                      # Local secrets (git-ignored — never committed)
+│   ├── .env.example              # Safe environment variable template
+│   ├── package.json              # Backend dependencies
 │   ├── config/
-│   │   └── huggingface.js       # Env loader & active model/key status helpers
+│   │   ├── huggingface.js        # AI model & key configuration helpers
+│   │   ├── mongodb.js            # MongoDB Atlas connection singleton & indexes
+│   │   └── adminAuth.js          # Admin authentication & signed session tokens
 │   ├── controllers/
-│   │   └── chatController.js    # POST /api/chat & GET /api/health handlers
+│   │   └── chatController.js     # /api/chat, /api/health, /api/live/* handlers
 │   ├── routes/
-│   │   └── chatRoutes.js        # Express router definitions
+│   │   ├── chatRoutes.js         # AI chat & real-time intelligence routes
+│   │   ├── messageRoutes.js      # Users, profiles, history & direct message routes
+│   │   └── adminRoutes.js        # Protected Admin Console routes
 │   ├── services/
-│   │   └── aiService.js         # OpenRouter Chat Completions API & error mapping
+│   │   ├── aiService.js          # OpenRouter inference, vision routing & grounding
+│   │   ├── queryClassifier.js    # 9-category intelligent query router
+│   │   ├── twelveDataService.js  # Real-time Twelve Data stocks/crypto/FX/commodities
+│   │   ├── webScraperService.js  # Cheerio HTML scraper, RSS, Wikipedia & official docs
+│   │   ├── sourceValidator.js    # Source normalization, authority ranking & dedup
+│   │   ├── comparisonService.js  # Historical (<= 2021) vs Current comparison engine
+│   │   ├── webService.js         # Backwards-compatible shim
+│   │   └── storeService.js       # MongoDB Atlas persistence (+ local fallback)
 │   ├── middleware/
-│   │   └── errorHandler.js      # Safe JSON 404 & global error handler
-│   ├── utils/
-│   │   └── validators.js        # Role, payload, length & temperature validation
+│   │   ├── rateLimiter.js        # Chat & scraping rate limiters
+│   │   └── errorHandler.js       # Safe JSON 404 & global error handler
+│   └── utils/
+│       ├── dateUtils.js          # Authoritative live clock & timezone utilities
+│       ├── textExtractor.js      # Cheerio extraction, SSRF & prompt-injection guards
+│       └── validators.js         # Request, role, length & base64 image validation
+│
+├── api/index.js                  # Vercel serverless bridge exporting backend/server.js
+├── blender/                      # 3D .glb generation scripts
+├── assets/readme/                # Animated SVG banners for this README
+├── package.json                  # Root build & start scripts
+├── vercel.json                   # Vercel routing, build & .glb headers
+└── README.md
 │   ├── server.js                # Express app (local server + Vercel export)
 │   ├── package.json
 │   └── .env.example

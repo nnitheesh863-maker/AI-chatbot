@@ -412,6 +412,7 @@ export class ChatManager {
         model: reply.model || null,
         usedWebSearch: Boolean(reply.usedWebSearch),
         sources: Array.isArray(reply.sources) ? reply.sources : [],
+        ...(reply.intelligence ? { intelligence: reply.intelligence } : {}),
         timestamp: new Date().toISOString(),
       };
 

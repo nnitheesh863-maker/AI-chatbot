@@ -7,18 +7,34 @@ dotenv.config({ path: path.resolve(__dirname, "../.env") });
 
 // Keep existing export names so chatController.js and server.js continue working unchanged
 export const HF_MODEL = (process.env.AI_MODEL || "openrouter/free").trim();
-export const HF_PROVIDER = "openrouter";
+export const HF_PROVIDER = "groq+openrouter+mistral";
 export const HF_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) > 0
   ? Number(process.env.AI_TIMEOUT_MS)
   : 45000;
 
+function hasAnyValidKey(rawValue, placeholder) {
+  return String(rawValue || "")
+    .split(",")
+    .map((k) => k.trim())
+    .some((k) => k && k !== placeholder && k.length >= 16);
+}
+
+export function isOpenRouterConfigured() {
+  return hasAnyValidKey(process.env.OPENROUTER_API_KEY, "your_openrouter_api_key_here");
+}
+
+export function isGroqConfigured() {
+  return hasAnyValidKey(process.env.GROQ_API_KEY, "your_groq_api_key_here");
+}
+
+export function isMistralConfigured() {
+  return hasAnyValidKey(process.env.MISTRAL_API_KEY, "your_mistral_api_key_here");
+}
+
 /**
- * Check whether a non-placeholder OpenRouter API key is configured.
- * Never returns or logs the key itself.
+ * Returns true if at least one AI inference provider key is configured.
+ * Never returns or logs any key itself.
  */
 export function isTokenConfigured() {
-  const key = (process.env.OPENROUTER_API_KEY || "").trim();
-  if (!key) return false;
-  if (key === "your_openrouter_api_key_here") return false;
-  return key.length >= 16;
+  return isOpenRouterConfigured() || isGroqConfigured() || isMistralConfigured();
 }

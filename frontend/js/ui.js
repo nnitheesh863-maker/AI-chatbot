@@ -38,6 +38,191 @@ const TRASH_SVG = `
   </svg>
 `;
 
+function formatShortIsoDate(iso) {
+  if (!iso || typeof iso !== "string") return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+function formatSourceTypeTag(sourceType) {
+  const map = {
+    official_government: "GOV",
+    official_docs: "DOCS",
+    official_company: "OFFICIAL",
+    live_data_api: "LIVE API",
+    research_reference: "REF",
+    news: "NEWS",
+    web: "WEB",
+  };
+  return map[sourceType] || "WEB";
+}
+
+function formatCategoryLabel(category) {
+  return String(category || "GENERAL_KNOWLEDGE").replace(/_/g, " ");
+}
+
+function buildSourceRow(s) {
+  if (!s?.url || !/^https?:\/\//i.test(s.url)) return null;
+  const item = document.createElement("a");
+  item.className = "intel-source";
+  item.href = s.url;
+  item.target = "_blank";
+  item.rel = "noopener noreferrer";
+
+  const top = document.createElement("div");
+  top.className = "intel-source__top";
+
+  const tag = document.createElement("span");
+  tag.className = `intel-tag intel-tag--${(s.sourceType || "web").replace(/[^a-z_]/gi, "")}`;
+  tag.textContent = formatSourceTypeTag(s.sourceType);
+
+  const title = document.createElement("span");
+  title.className = "intel-source__title";
+  title.textContent = s.title || s.domain || s.url;
+  top.append(tag, title);
+
+  const meta = document.createElement("div");
+  meta.className = "intel-source__meta";
+  const domain = document.createElement("span");
+  domain.textContent = s.domain || "";
+  const pubDate = formatShortIsoDate(s.publishedAt);
+  const updDate = formatShortIsoDate(s.updatedAt);
+  const dateEl = document.createElement("span");
+  dateEl.className = pubDate || updDate ? "intel-source__date" : "intel-source__date is-unlisted";
+  dateEl.textContent = pubDate ? `Pub: ${pubDate}` : updDate ? `Updated: ${updDate}` : "Date unlisted";
+  meta.append(domain, dateEl);
+
+  item.append(top, meta);
+  return item;
+}
+
+function buildIntelligencePanel(intel, fallbackSources = []) {
+  if (!intel || typeof intel !== "object") return null;
+
+  const category = intel.category || "GENERAL_KNOWLEDGE";
+  const status = intel.retrievalStatus || "skipped";
+  const sources = Array.isArray(intel.sources) && intel.sources.length > 0
+    ? intel.sources
+    : Array.isArray(fallbackSources) ? fallbackSources : [];
+  const hasComparison = Boolean(intel.comparison?.applicable);
+
+  // Keep pure general knowledge responses uncluttered
+  if (category === "GENERAL_KNOWLEDGE" && status === "skipped" && !hasComparison && sources.length === 0) {
+    return null;
+  }
+
+  const panel = document.createElement("div");
+  panel.className = "intel-panel";
+
+  const header = document.createElement("div");
+  header.className = "intel-header";
+
+  const catBadge = document.createElement("span");
+  catBadge.className = "intel-pill intel-pill--category";
+  catBadge.textContent = formatCategoryLabel(category);
+  header.appendChild(catBadge);
+
+  const statusBadge = document.createElement("span");
+  if (status === "success") {
+    statusBadge.className = "intel-pill intel-pill--verified";
+    statusBadge.textContent = `VERIFIED · ${sources.length} SOURCE${sources.length === 1 ? "" : "S"}`;
+  } else if (status === "failed") {
+    statusBadge.className = "intel-pill intel-pill--failed";
+    statusBadge.textContent = "UNVERIFIED · LIVE FAILED";
+  } else {
+    statusBadge.className = "intel-pill intel-pill--skipped";
+    statusBadge.textContent = "NO SCRAPE NEEDED";
+  }
+  header.appendChild(statusBadge);
+
+  if (intel.retrievedAt && status !== "skipped") {
+    const timeBadge = document.createElement("span");
+    timeBadge.className = "intel-time";
+    timeBadge.textContent = `Checked ${formatTime(intel.retrievedAt)}`;
+    header.appendChild(timeBadge);
+  }
+
+  panel.appendChild(header);
+
+  if (intel.verificationNote && (status === "failed" || hasComparison)) {
+    const note = document.createElement("div");
+    note.className = `intel-note ${status === "failed" ? "intel-note--warn" : ""}`;
+    note.textContent = intel.verificationNote;
+    panel.appendChild(note);
+  }
+
+  if (hasComparison) {
+    const cmpDetails = document.createElement("details");
+    cmpDetails.className = "intel-comparison";
+    const cmpSummary = document.createElement("summary");
+    const cmpStatusLabel = String(intel.comparison.status || "incomplete").replace(/_/g, " ").toUpperCase();
+    cmpSummary.textContent = `Historical (≤ 2021) vs Current · ${cmpStatusLabel}`;
+    cmpDetails.appendChild(cmpSummary);
+
+    const grid = document.createElement("div");
+    grid.className = "intel-cmp-grid";
+
+    const histBox = document.createElement("div");
+    histBox.className = "intel-cmp-col";
+    const histTitle = document.createElement("div");
+    histTitle.className = "intel-cmp-heading intel-cmp-heading--hist";
+    histTitle.textContent = "HISTORICAL (≤ 2021)";
+    histBox.appendChild(histTitle);
+    const histItems = (intel.comparison.historicalSources || []).map(buildSourceRow).filter(Boolean);
+    if (histItems.length > 0) {
+      histItems.forEach((el) => histBox.appendChild(el));
+    } else {
+      const empty = document.createElement("div");
+      empty.className = "intel-cmp-empty";
+      empty.textContent = "No dated ≤ 2021 archive retrieved.";
+      histBox.appendChild(empty);
+    }
+
+    const curBox = document.createElement("div");
+    curBox.className = "intel-cmp-col";
+    const curTitle = document.createElement("div");
+    curTitle.className = "intel-cmp-heading intel-cmp-heading--cur";
+    curTitle.textContent = "CURRENT REAL-WORLD";
+    curBox.appendChild(curTitle);
+    const curItems = (intel.comparison.currentSources || []).map(buildSourceRow).filter(Boolean);
+    if (curItems.length > 0) {
+      curItems.forEach((el) => curBox.appendChild(el));
+    } else {
+      const empty = document.createElement("div");
+      empty.className = "intel-cmp-empty";
+      empty.textContent = "No current source retrieved.";
+      curBox.appendChild(empty);
+    }
+
+    grid.append(histBox, curBox);
+    cmpDetails.appendChild(grid);
+    panel.appendChild(cmpDetails);
+  }
+
+  if (sources.length > 0 && !hasComparison) {
+    const srcDetails = document.createElement("details");
+    srcDetails.className = "intel-sources-box";
+    if (sources.length <= 4) srcDetails.open = true;
+    const summary = document.createElement("summary");
+    summary.textContent = `Sources (${sources.length})`;
+    srcDetails.appendChild(summary);
+
+    const list = document.createElement("div");
+    list.className = "intel-source-list";
+    sources.slice(0, 6).forEach((s) => {
+      const row = buildSourceRow(s);
+      if (row) list.appendChild(row);
+    });
+    if (list.children.length > 0) {
+      srcDetails.appendChild(list);
+      panel.appendChild(srcDetails);
+    }
+  }
+
+  return panel;
+}
+
 export function formatTime(isoString) {
   const date = isoString ? new Date(isoString) : new Date();
   if (Number.isNaN(date.getTime())) return "";
@@ -315,7 +500,10 @@ export function createMessageElement(message, options = {}) {
     mdContainer.innerHTML = renderMarkdown(message.content);
     bubble.appendChild(mdContainer);
 
-    if (Array.isArray(message.sources) && message.sources.length > 0) {
+    const intelPanel = buildIntelligencePanel(message.intelligence, message.sources);
+    if (intelPanel) {
+      bubble.appendChild(intelPanel);
+    } else if (Array.isArray(message.sources) && message.sources.length > 0) {
       const srcWrap = document.createElement("div");
       srcWrap.className = "source-chips";
       message.sources.slice(0, 4).forEach((s) => {
