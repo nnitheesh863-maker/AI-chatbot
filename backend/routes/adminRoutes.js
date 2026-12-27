@@ -40,43 +40,57 @@ router.post("/admin/login", (req, res) => {
 });
 
 // GET /api/admin/overview — full snapshot of all accounts, AI chats & direct messages
-router.get("/admin/overview", requireAdmin, (_req, res) => {
-  return res.status(200).json({
-    success: true,
-    data: getAdminOverview(),
-  });
+router.get("/admin/overview", requireAdmin, async (_req, res, next) => {
+  try {
+    const data = await getAdminOverview();
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return next(error);
+  }
 });
 
 // GET /api/admin/export — downloadable JSON audit export
-router.get("/admin/export", requireAdmin, (_req, res) => {
-  const snapshot = getAdminOverview();
-  res.setHeader("Content-Type", "application/json");
-  res.setHeader("Content-Disposition", `attachment; filename="jarvis-admin-audit-${new Date().toISOString().slice(0, 10)}.json"`);
-  return res.status(200).send(JSON.stringify(snapshot, null, 2));
+router.get("/admin/export", requireAdmin, async (_req, res, next) => {
+  try {
+    const snapshot = await getAdminOverview();
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Content-Disposition", `attachment; filename="jarvis-admin-audit-${new Date().toISOString().slice(0, 10)}.json"`);
+    return res.status(200).send(JSON.stringify(snapshot, null, 2));
+  } catch (error) {
+    return next(error);
+  }
 });
 
-// DELETE /api/admin/users/:key — remove an account from directory
-router.delete("/admin/users/:key", requireAdmin, (req, res) => {
-  const deleted = deleteUserByKey(req.params.key);
-  if (!deleted) {
-    return res.status(404).json({
-      success: false,
-      error: { message: "User account not found." },
-    });
+// DELETE /api/admin/users/:key — remove an account from directory & its chats
+router.delete("/admin/users/:key", requireAdmin, async (req, res, next) => {
+  try {
+    const deleted = await deleteUserByKey(req.params.key);
+    if (!deleted) {
+      return res.status(404).json({
+        success: false,
+        error: { message: "User account not found." },
+      });
+    }
+    return res.status(200).json({ success: true, data: { deleted: req.params.key } });
+  } catch (error) {
+    return next(error);
   }
-  return res.status(200).json({ success: true, data: { deleted: req.params.key } });
 });
 
 // DELETE /api/admin/ai-logs/:id — remove a single AI interaction log
-router.delete("/admin/ai-logs/:id", requireAdmin, (req, res) => {
-  const deleted = deleteAiLogById(req.params.id);
-  if (!deleted) {
-    return res.status(404).json({
-      success: false,
-      error: { message: "AI log entry not found." },
-    });
+router.delete("/admin/ai-logs/:id", requireAdmin, async (req, res, next) => {
+  try {
+    const deleted = await deleteAiLogById(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({
+        success: false,
+        error: { message: "AI log entry not found." },
+      });
+    }
+    return res.status(200).json({ success: true, data: { deleted: req.params.id } });
+  } catch (error) {
+    return next(error);
   }
-  return res.status(200).json({ success: true, data: { deleted: req.params.id } });
 });
 
 export default router;

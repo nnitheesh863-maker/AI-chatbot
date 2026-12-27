@@ -104,6 +104,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   chat.renderSidebar();
   chat.renderChatView();
   if (currentUser) {
+    chat.syncFromServer();
     messages.syncFromServer();
   }
 

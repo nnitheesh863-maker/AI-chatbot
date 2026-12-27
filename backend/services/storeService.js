@@ -1,6 +1,20 @@
+/**
+ * Unified Persistence Store (MongoDB Atlas + Graceful Local Fallback)
+ * -------------------------------------------------------------------
+ * Permanently stores in MongoDB Atlas (`jarvis_ai` database):
+ *   - users           : profiles, avatars, phone, email, location, interests, bio
+ *   - conversations   : full per-user AI chat threads & messages
+ *   - direct_messages : 1-on-1 friend DM threads
+ *   - ai_logs         : Admin Console audit log of every AI turn
+ *
+ * Automatically falls back to local JSON (dev) / in-memory (serverless) if
+ * MongoDB is unconfigured or temporarily unreachable.
+ */
+
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getDb } from "../config/mongodb.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const IS_VERCEL = Boolean(process.env.VERCEL);
@@ -8,9 +22,15 @@ const DATA_DIR = path.resolve(__dirname, "../data");
 const STORE_FILE = path.join(DATA_DIR, "store.json");
 
 const MAX_USERS = 300;
+const MAX_CONVERSATIONS_PER_USER = 100;
+const MAX_MESSAGES_PER_CONVERSATION = 100;
 const MAX_MESSAGES_PER_THREAD = 150;
 const MAX_AI_LOGS = 500;
-const MAX_AVATAR_DATA_URL_LEN = 180000; // ~135KB binary after base64
+const MAX_AVATAR_DATA_URL_LEN = 180000;
+
+// ============================================================================
+// Validation & Normalization Helpers
+// ============================================================================
 
 export function normalizeKey(name) {
   return String(name || "")
@@ -40,7 +60,7 @@ export function cleanMultilineText(value, maxLen = 1000) {
 export function cleanAvatarUrl(value) {
   if (value === null || value === "") return "";
   const raw = String(value).trim();
-  if (raw.length > MAX_AVATAR_DATA_URL_LEN) return null; // signal too large
+  if (raw.length > MAX_AVATAR_DATA_URL_LEN) return null;
   if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(raw)) {
     return raw;
   }
@@ -51,75 +71,157 @@ export function makeThreadKey(keyA, keyB) {
   return [keyA, keyB].sort().join("__");
 }
 
-function loadInitialState() {
-  const empty = { users: new Map(), threads: new Map(), aiLogs: [] };
+function stripMongoId(doc) {
+  if (!doc) return null;
+  const { _id, ...rest } = doc;
+  return rest;
+}
+
+// ============================================================================
+// Local Fallback State (used only if MongoDB is unavailable)
+// ============================================================================
+
+function loadFallbackState() {
+  const empty = { users: new Map(), threads: new Map(), conversations: new Map(), aiLogs: [] };
   if (IS_VERCEL) return empty;
   try {
     if (!fs.existsSync(STORE_FILE)) return empty;
     const raw = JSON.parse(fs.readFileSync(STORE_FILE, "utf8"));
     const users = new Map();
     const threads = new Map();
+    const conversations = new Map();
     if (Array.isArray(raw?.users)) {
-      raw.users.forEach((u) => {
-        if (u?.key && u?.name) users.set(u.key, u);
-      });
+      raw.users.forEach((u) => { if (u?.key && u?.name) users.set(u.key, u); });
     }
     if (raw?.threads && typeof raw.threads === "object") {
       Object.entries(raw.threads).forEach(([k, list]) => {
         if (Array.isArray(list)) threads.set(k, list);
       });
     }
+    if (raw?.conversations && typeof raw.conversations === "object") {
+      Object.entries(raw.conversations).forEach(([k, list]) => {
+        if (Array.isArray(list)) conversations.set(k, list);
+      });
+    }
     const aiLogs = Array.isArray(raw?.aiLogs) ? raw.aiLogs.slice(-MAX_AI_LOGS) : [];
-    return { users, threads, aiLogs };
-  } catch (err) {
-    console.warn("[JARVIS Store] Starting with fresh in-memory store:", err?.message);
+    return { users, threads, conversations, aiLogs };
+  } catch {
     return empty;
   }
 }
 
-const state = loadInitialState();
-
+const fallback = loadFallbackState();
 let savePending = false;
-function persistSoon() {
+
+function persistFallbackSoon() {
   if (IS_VERCEL || savePending) return;
   savePending = true;
   setTimeout(() => {
     savePending = false;
     try {
       fs.mkdirSync(DATA_DIR, { recursive: true });
-      const snapshot = {
-        users: Array.from(state.users.values()),
-        threads: Object.fromEntries(state.threads.entries()),
-        aiLogs: state.aiLogs,
-      };
-      fs.writeFileSync(STORE_FILE, JSON.stringify(snapshot, null, 2), "utf8");
-    } catch (err) {
-      console.warn("[JARVIS Store] Could not write store.json:", err?.message);
+      fs.writeFileSync(
+        STORE_FILE,
+        JSON.stringify(
+          {
+            users: Array.from(fallback.users.values()),
+            threads: Object.fromEntries(fallback.threads.entries()),
+            conversations: Object.fromEntries(fallback.conversations.entries()),
+            aiLogs: fallback.aiLogs,
+          },
+          null,
+          2
+        ),
+        "utf8"
+      );
+    } catch {
+      // Ignore fallback write error
     }
   }, 150);
 }
 
-export function listUsers() {
-  return Array.from(state.users.values()).sort((a, b) => a.name.localeCompare(b.name));
+// ============================================================================
+// Users & Profiles
+// ============================================================================
+
+export async function listUsers() {
+  const db = await getDb();
+  if (db) {
+    const docs = await db.collection("users").find({}, { projection: { _id: 0 } }).sort({ name: 1 }).limit(MAX_USERS).toArray();
+    return docs;
+  }
+  return Array.from(fallback.users.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function getUser(rawNameOrKey) {
+export async function getUser(rawNameOrKey) {
   const key = normalizeKey(rawNameOrKey);
-  return key ? state.users.get(key) || null : null;
+  if (!key) return null;
+  const db = await getDb();
+  if (db) {
+    const doc = await db.collection("users").findOne({ key }, { projection: { _id: 0 } });
+    return doc || null;
+  }
+  return fallback.users.get(key) || null;
 }
 
-export function upsertUser(rawName, profilePatch = null) {
+export async function upsertUser(rawName, profilePatch = null) {
   const name = cleanText(rawName, 30);
   const key = normalizeKey(name);
   if (!key || name.length < 2) return null;
 
-  if (!state.users.has(key) && state.users.size >= MAX_USERS) {
-    const oldestKey = state.users.keys().next().value;
-    state.users.delete(oldestKey);
+  const now = new Date().toISOString();
+  const patch = { lastSeen: now };
+  if (profilePatch && typeof profilePatch === "object") {
+    if (profilePatch.name !== undefined) {
+      const updatedName = cleanText(profilePatch.name, 30);
+      if (updatedName.length >= 2) patch.name = updatedName;
+    }
+    if (profilePatch.phone !== undefined) patch.phone = cleanText(profilePatch.phone, 24);
+    if (profilePatch.email !== undefined) patch.email = cleanText(profilePatch.email, 80);
+    if (profilePatch.location !== undefined) patch.location = cleanText(profilePatch.location, 60);
+    if (profilePatch.bio !== undefined) patch.bio = cleanMultilineText(profilePatch.bio, 260);
+    if (profilePatch.interests !== undefined) {
+      const list = Array.isArray(profilePatch.interests)
+        ? profilePatch.interests
+        : String(profilePatch.interests || "").split(",");
+      patch.interests = list.map((item) => cleanText(item, 28)).filter(Boolean).slice(0, 12);
+    }
+    if (profilePatch.avatar !== undefined) {
+      const cleaned = cleanAvatarUrl(profilePatch.avatar);
+      if (cleaned !== null) patch.avatar = cleaned;
+    }
   }
 
-  const now = new Date().toISOString();
-  const existing = state.users.get(key) || {
+  const db = await getDb();
+  if (db) {
+    const defaults = {
+      key,
+      name,
+      avatar: "",
+      phone: "",
+      email: "",
+      location: "",
+      bio: "",
+      interests: [],
+      createdAt: now,
+    };
+    // Avoid conflict between $set and $setOnInsert for the same field
+    for (const k of Object.keys(patch)) {
+      if (k in defaults) delete defaults[k];
+    }
+
+    const result = await db.collection("users").findOneAndUpdate(
+      { key },
+      { $set: patch, $setOnInsert: defaults },
+      { upsert: true, returnDocument: "after", projection: { _id: 0 } }
+    );
+    return result;
+  }
+
+  if (!fallback.users.has(key) && fallback.users.size >= MAX_USERS) {
+    fallback.users.delete(fallback.users.keys().next().value);
+  }
+  const existing = fallback.users.get(key) || {
     key,
     name,
     avatar: "",
@@ -131,79 +233,204 @@ export function upsertUser(rawName, profilePatch = null) {
     createdAt: now,
     lastSeen: now,
   };
-
-  const next = {
-    ...existing,
-    name: existing.name || name,
-    lastSeen: now,
-  };
-
-  if (profilePatch && typeof profilePatch === "object") {
-    if (profilePatch.name !== undefined) {
-      const updatedName = cleanText(profilePatch.name, 30);
-      if (updatedName.length >= 2) next.name = updatedName;
-    }
-    if (profilePatch.phone !== undefined) next.phone = cleanText(profilePatch.phone, 24);
-    if (profilePatch.email !== undefined) next.email = cleanText(profilePatch.email, 80);
-    if (profilePatch.location !== undefined) next.location = cleanText(profilePatch.location, 60);
-    if (profilePatch.bio !== undefined) next.bio = cleanMultilineText(profilePatch.bio, 260);
-    if (profilePatch.interests !== undefined) {
-      const list = Array.isArray(profilePatch.interests)
-        ? profilePatch.interests
-        : String(profilePatch.interests || "").split(",");
-      next.interests = list
-        .map((item) => cleanText(item, 28))
-        .filter(Boolean)
-        .slice(0, 12);
-    }
-    if (profilePatch.avatar !== undefined) {
-      const cleaned = cleanAvatarUrl(profilePatch.avatar);
-      if (cleaned !== null) next.avatar = cleaned;
-    }
-  }
-
-  state.users.set(key, next);
-  persistSoon();
+  const next = { ...existing, ...patch };
+  fallback.users.set(key, next);
+  persistFallbackSoon();
   return next;
 }
 
-export function deleteUserByKey(rawKey) {
+export async function deleteUserByKey(rawKey) {
   const key = normalizeKey(rawKey);
-  if (!key || !state.users.has(key)) return false;
-  state.users.delete(key);
-  persistSoon();
+  if (!key) return false;
+
+  const db = await getDb();
+  if (db) {
+    const res = await db.collection("users").deleteOne({ key });
+    await db.collection("conversations").deleteMany({ userKey: key });
+    return res.deletedCount > 0;
+  }
+
+  if (!fallback.users.has(key)) return false;
+  fallback.users.delete(key);
+  fallback.conversations.delete(key);
+  persistFallbackSoon();
   return true;
 }
 
-export function getThreadMessages(keyA, keyB) {
-  const threadKey = makeThreadKey(keyA, keyB);
-  return { threadKey, messages: state.threads.get(threadKey) || [] };
+// ============================================================================
+// Per-User AI Conversations & Persistent Chat History
+// ============================================================================
+
+function sanitizeConversationMessages(messages) {
+  if (!Array.isArray(messages)) return [];
+  return messages
+    .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+    .slice(-MAX_MESSAGES_PER_CONVERSATION)
+    .map((m) => ({
+      id: cleanText(m.id || `msg_${Date.now()}`, 64),
+      role: m.role,
+      content: cleanMultilineText(m.content, 12000),
+      ...(m.model ? { model: cleanText(m.model, 100) } : {}),
+      ...(m.isError ? { isError: true } : {}),
+      ...(m.usedWebSearch ? { usedWebSearch: true } : {}),
+      ...(Array.isArray(m.sources) ? { sources: m.sources.slice(0, 5) } : {}),
+      timestamp: m.timestamp || new Date().toISOString(),
+    }));
 }
 
-export function getInboxForUser(rawUserKey) {
+export async function listUserConversations(rawUserKey) {
+  const userKey = normalizeKey(rawUserKey);
+  if (!userKey) return [];
+
+  const db = await getDb();
+  if (db) {
+    return db
+      .collection("conversations")
+      .find({ userKey }, { projection: { _id: 0, userKey: 0 } })
+      .sort({ updatedAt: -1 })
+      .limit(MAX_CONVERSATIONS_PER_USER)
+      .toArray();
+  }
+
+  return fallback.conversations.get(userKey) || [];
+}
+
+export async function saveUserConversation(rawUserName, conversation) {
+  const userKey = normalizeKey(rawUserName);
+  const convId = cleanText(conversation?.id, 64);
+  if (!userKey || !convId) return null;
+
+  const now = new Date().toISOString();
+  const cleanConv = {
+    id: convId,
+    userKey,
+    title: cleanText(conversation?.title || "New Conversation", 80),
+    createdAt: conversation?.createdAt || now,
+    updatedAt: conversation?.updatedAt || now,
+    messages: sanitizeConversationMessages(conversation?.messages),
+  };
+
+  const db = await getDb();
+  if (db) {
+    await db.collection("conversations").updateOne(
+      { userKey, id: convId },
+      { $set: cleanConv },
+      { upsert: true }
+    );
+    const { userKey: _uk, ...publicConv } = cleanConv;
+    return publicConv;
+  }
+
+  const list = fallback.conversations.get(userKey) || [];
+  const idx = list.findIndex((c) => c.id === convId);
+  const { userKey: _uk, ...publicConv } = cleanConv;
+  if (idx >= 0) list[idx] = publicConv;
+  else list.unshift(publicConv);
+  list.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  fallback.conversations.set(userKey, list.slice(0, MAX_CONVERSATIONS_PER_USER));
+  persistFallbackSoon();
+  return publicConv;
+}
+
+export async function deleteUserConversation(rawUserKey, convId) {
+  const userKey = normalizeKey(rawUserKey);
+  const cleanId = cleanText(convId, 64);
+  if (!userKey || !cleanId) return false;
+
+  const db = await getDb();
+  if (db) {
+    const res = await db.collection("conversations").deleteOne({ userKey, id: cleanId });
+    return res.deletedCount > 0;
+  }
+
+  const list = fallback.conversations.get(userKey) || [];
+  const next = list.filter((c) => c.id !== cleanId);
+  fallback.conversations.set(userKey, next);
+  persistFallbackSoon();
+  return next.length !== list.length;
+}
+
+export async function clearUserConversations(rawUserKey) {
+  const userKey = normalizeKey(rawUserKey);
+  if (!userKey) return false;
+
+  const db = await getDb();
+  if (db) {
+    await db.collection("conversations").deleteMany({ userKey });
+    return true;
+  }
+
+  fallback.conversations.set(userKey, []);
+  persistFallbackSoon();
+  return true;
+}
+
+// ============================================================================
+// Direct Messages (1-on-1 Shared Threads)
+// ============================================================================
+
+export async function getThreadMessages(keyA, keyB) {
+  const threadKey = makeThreadKey(keyA, keyB);
+  const db = await getDb();
+  if (db) {
+    const messages = await db
+      .collection("direct_messages")
+      .find({ threadKey }, { projection: { _id: 0, threadKey: 0 } })
+      .sort({ timestamp: 1 })
+      .limit(MAX_MESSAGES_PER_THREAD)
+      .toArray();
+    return { threadKey, messages };
+  }
+  return { threadKey, messages: fallback.threads.get(threadKey) || [] };
+}
+
+export async function getInboxForUser(rawUserKey) {
   const userKey = normalizeKey(rawUserKey);
   if (!userKey) return null;
+
+  const db = await getDb();
+  if (db) {
+    const [users, allMsgs] = await Promise.all([
+      listUsers(),
+      db
+        .collection("direct_messages")
+        .find({ $or: [{ fromKey: userKey }, { toKey: userKey }] }, { projection: { _id: 0 } })
+        .sort({ timestamp: 1 })
+        .limit(500)
+        .toArray(),
+    ]);
+
+    const grouped = new Map();
+    for (const msg of allMsgs) {
+      const { threadKey, ...cleanMsg } = msg;
+      const list = grouped.get(threadKey) || [];
+      list.push(cleanMsg);
+      grouped.set(threadKey, list);
+    }
+
+    return {
+      users,
+      threads: Array.from(grouped.entries()).map(([threadKey, messages]) => ({ threadKey, messages })),
+    };
+  }
+
   const userThreads = [];
-  for (const [threadKey, messages] of state.threads.entries()) {
+  for (const [threadKey, messages] of fallback.threads.entries()) {
     if (!threadKey.split("__").includes(userKey)) continue;
     userThreads.push({ threadKey, messages });
   }
-  return {
-    users: listUsers(),
-    threads: userThreads,
-  };
+  return { users: await listUsers(), threads: userThreads };
 }
 
-export function addDirectMessage(fromName, toName, rawText) {
-  const from = upsertUser(fromName);
-  const to = upsertUser(toName);
+export async function addDirectMessage(fromName, toName, rawText) {
+  const from = await upsertUser(fromName);
+  const to = await upsertUser(toName);
   const text = cleanMultilineText(rawText, 1000);
   if (!from || !to) return { error: "Valid sender and recipient names are required (2–30 chars)." };
   if (from.key === to.key) return { error: "Choose a friend other than yourself to send a message." };
   if (!text) return { error: "Message must be between 1 and 1000 characters." };
 
   const threadKey = makeThreadKey(from.key, to.key);
-  const list = state.threads.get(threadKey) || [];
   const message = {
     id: `dm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     fromKey: from.key,
@@ -214,17 +441,26 @@ export function addDirectMessage(fromName, toName, rawText) {
     timestamp: new Date().toISOString(),
   };
 
-  list.push(message);
-  if (list.length > MAX_MESSAGES_PER_THREAD) {
-    list.splice(0, list.length - MAX_MESSAGES_PER_THREAD);
+  const db = await getDb();
+  if (db) {
+    await db.collection("direct_messages").insertOne({ threadKey, ...message });
+    return { threadKey, message };
   }
-  state.threads.set(threadKey, list);
-  persistSoon();
+
+  const list = fallback.threads.get(threadKey) || [];
+  list.push(message);
+  if (list.length > MAX_MESSAGES_PER_THREAD) list.splice(0, list.length - MAX_MESSAGES_PER_THREAD);
+  fallback.threads.set(threadKey, list);
+  persistFallbackSoon();
   return { threadKey, message };
 }
 
-export function recordAiInteraction({ userName, conversationId, userMessage, assistantMessage, model, usedWebSearch = false, sources = [] }) {
-  const user = upsertUser(userName || "Guest");
+// ============================================================================
+// AI Interaction Audit Logs (Admin Console)
+// ============================================================================
+
+export async function recordAiInteraction({ userName, conversationId, userMessage, assistantMessage, model, usedWebSearch = false, sources = [] }) {
+  const user = await upsertUser(userName || "Guest");
   const entry = {
     id: `ai_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     userKey: user?.key || "guest",
@@ -238,50 +474,98 @@ export function recordAiInteraction({ userName, conversationId, userMessage, ass
     timestamp: new Date().toISOString(),
   };
 
-  state.aiLogs.push(entry);
-  if (state.aiLogs.length > MAX_AI_LOGS) {
-    state.aiLogs.splice(0, state.aiLogs.length - MAX_AI_LOGS);
+  const db = await getDb();
+  if (db) {
+    await db.collection("ai_logs").insertOne(entry);
+    return stripMongoId(entry);
   }
-  persistSoon();
+
+  fallback.aiLogs.push(entry);
+  if (fallback.aiLogs.length > MAX_AI_LOGS) fallback.aiLogs.splice(0, fallback.aiLogs.length - MAX_AI_LOGS);
+  persistFallbackSoon();
   return entry;
 }
 
-export function deleteAiLogById(id) {
-  const idx = state.aiLogs.findIndex((item) => item.id === id);
+export async function deleteAiLogById(id) {
+  const db = await getDb();
+  if (db) {
+    const res = await db.collection("ai_logs").deleteOne({ id });
+    return res.deletedCount > 0;
+  }
+
+  const idx = fallback.aiLogs.findIndex((item) => item.id === id);
   if (idx < 0) return false;
-  state.aiLogs.splice(idx, 1);
-  persistSoon();
+  fallback.aiLogs.splice(idx, 1);
+  persistFallbackSoon();
   return true;
 }
 
-export function getAdminOverview() {
-  const allUsers = listUsers();
-  const allThreads = [];
+// ============================================================================
+// Admin Console Full Overview Snapshot
+// ============================================================================
+
+export async function getAdminOverview() {
+  const db = await getDb();
+  let allUsers = [];
+  let aiLogs = [];
+  let allThreads = [];
   let totalDirectMessages = 0;
 
-  const dmCounts = new Map();
-  const aiCounts = new Map();
+  if (db) {
+    const [uDocs, logDocs, dmDocs] = await Promise.all([
+      db.collection("users").find({}, { projection: { _id: 0 } }).sort({ name: 1 }).limit(MAX_USERS).toArray(),
+      db.collection("ai_logs").find({}, { projection: { _id: 0 } }).sort({ timestamp: -1 }).limit(MAX_AI_LOGS).toArray(),
+      db.collection("direct_messages").find({}, { projection: { _id: 0 } }).sort({ timestamp: 1 }).limit(1000).toArray(),
+    ]);
 
-  for (const [threadKey, messages] of state.threads.entries()) {
-    totalDirectMessages += messages.length;
-    const [a, b] = threadKey.split("__");
-    dmCounts.set(a, (dmCounts.get(a) || 0) + messages.length);
-    dmCounts.set(b, (dmCounts.get(b) || 0) + messages.length);
-    allThreads.push({
-      threadKey,
-      participants: [
-        state.users.get(a)?.name || a,
-        state.users.get(b)?.name || b,
-      ],
-      messages,
-      lastTimestamp: messages[messages.length - 1]?.timestamp || "",
-    });
+    allUsers = uDocs;
+    aiLogs = logDocs;
+    totalDirectMessages = dmDocs.length;
+
+    const userNameMap = new Map(allUsers.map((u) => [u.key, u.name]));
+    const grouped = new Map();
+    for (const dm of dmDocs) {
+      const list = grouped.get(dm.threadKey) || [];
+      const { threadKey, ...cleanDm } = dm;
+      list.push(cleanDm);
+      grouped.set(threadKey, list);
+    }
+
+    for (const [threadKey, messages] of grouped.entries()) {
+      const [a, b] = threadKey.split("__");
+      allThreads.push({
+        threadKey,
+        participants: [userNameMap.get(a) || a, userNameMap.get(b) || b],
+        messages,
+        lastTimestamp: messages[messages.length - 1]?.timestamp || "",
+      });
+    }
+  } else {
+    allUsers = Array.from(fallback.users.values()).sort((a, b) => a.name.localeCompare(b.name));
+    aiLogs = [...fallback.aiLogs].reverse();
+    for (const [threadKey, messages] of fallback.threads.entries()) {
+      totalDirectMessages += messages.length;
+      const [a, b] = threadKey.split("__");
+      allThreads.push({
+        threadKey,
+        participants: [fallback.users.get(a)?.name || a, fallback.users.get(b)?.name || b],
+        messages,
+        lastTimestamp: messages[messages.length - 1]?.timestamp || "",
+      });
+    }
   }
 
   allThreads.sort((x, y) => String(y.lastTimestamp).localeCompare(String(x.lastTimestamp)));
 
-  for (const log of state.aiLogs) {
+  const aiCounts = new Map();
+  const dmCounts = new Map();
+  for (const log of aiLogs) {
     aiCounts.set(log.userKey, (aiCounts.get(log.userKey) || 0) + 1);
+  }
+  for (const t of allThreads) {
+    const [a, b] = t.threadKey.split("__");
+    dmCounts.set(a, (dmCounts.get(a) || 0) + t.messages.length);
+    dmCounts.set(b, (dmCounts.get(b) || 0) + t.messages.length);
   }
 
   const enrichedUsers = allUsers.map((u) => ({
@@ -293,13 +577,14 @@ export function getAdminOverview() {
   return {
     stats: {
       totalUsers: enrichedUsers.length,
-      totalAiInteractions: state.aiLogs.length,
+      totalAiInteractions: aiLogs.length,
       totalDirectThreads: allThreads.length,
       totalDirectMessages,
+      databaseMode: db ? "mongodb" : "local-fallback",
       serverTime: new Date().toISOString(),
     },
     users: enrichedUsers,
-    aiLogs: [...state.aiLogs].reverse(),
+    aiLogs,
     directThreads: allThreads,
   };
 }

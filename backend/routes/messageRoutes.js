@@ -5,6 +5,10 @@ import {
   getInboxForUser,
   getThreadMessages,
   addDirectMessage,
+  listUserConversations,
+  saveUserConversation,
+  deleteUserConversation,
+  clearUserConversations,
   normalizeKey,
   cleanAvatarUrl,
 } from "../services/storeService.js";
@@ -12,116 +16,202 @@ import {
 const router = Router();
 
 // GET /api/users — list all registered operator accounts (safe public profile fields)
-router.get("/users", (_req, res) => {
-  res.status(200).json({
-    success: true,
-    data: { users: listUsers() },
-  });
+router.get("/users", async (_req, res, next) => {
+  try {
+    const users = await listUsers();
+    res.status(200).json({ success: true, data: { users } });
+  } catch (error) {
+    next(error);
+  }
 });
 
 // POST /api/users/register — register/ping an operator account
-router.post("/users/register", (req, res) => {
-  const record = upsertUser(req.body?.name);
-  if (!record) {
-    return res.status(400).json({
-      success: false,
-      error: { message: "Name must be between 2 and 30 characters with letters or numbers." },
+router.post("/users/register", async (req, res, next) => {
+  try {
+    const record = await upsertUser(req.body?.name);
+    if (!record) {
+      return res.status(400).json({
+        success: false,
+        error: { message: "Name must be between 2 and 30 characters with letters or numbers." },
+      });
+    }
+    const users = await listUsers();
+    return res.status(200).json({
+      success: true,
+      data: { user: record, users },
     });
+  } catch (error) {
+    return next(error);
   }
-  return res.status(200).json({
-    success: true,
-    data: {
-      user: record,
-      users: listUsers(),
-    },
-  });
 });
 
 // POST /api/users/profile — update normal user's profile picture, phone, email, bio, location & interests
-router.post("/users/profile", (req, res) => {
-  const body = req.body || {};
-  const targetName = body.originalName || body.name;
-  if (!targetName || !normalizeKey(targetName)) {
-    return res.status(400).json({
-      success: false,
-      error: { message: "A valid user name is required." },
+router.post("/users/profile", async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const targetName = body.originalName || body.name;
+    if (!targetName || !normalizeKey(targetName)) {
+      return res.status(400).json({
+        success: false,
+        error: { message: "A valid user name is required." },
+      });
+    }
+
+    if (body.avatar !== undefined && cleanAvatarUrl(body.avatar) === null) {
+      return res.status(400).json({
+        success: false,
+        error: { message: "Profile image must be a PNG, JPEG, WebP, or GIF under 130 KB." },
+      });
+    }
+
+    const updated = await upsertUser(targetName, {
+      name: body.name,
+      phone: body.phone,
+      email: body.email,
+      location: body.location,
+      bio: body.bio,
+      interests: body.interests,
+      ...(body.avatar !== undefined ? { avatar: body.avatar } : {}),
     });
-  }
 
-  if (body.avatar !== undefined && cleanAvatarUrl(body.avatar) === null) {
-    return res.status(400).json({
-      success: false,
-      error: { message: "Profile image must be a PNG, JPEG, WebP, or GIF under 130 KB." },
+    if (!updated) {
+      return res.status(400).json({
+        success: false,
+        error: { message: "Invalid profile details provided." },
+      });
+    }
+
+    const users = await listUsers();
+    return res.status(200).json({
+      success: true,
+      data: { user: updated, users },
     });
+  } catch (error) {
+    return next(error);
   }
-
-  const updated = upsertUser(targetName, {
-    name: body.name,
-    phone: body.phone,
-    email: body.email,
-    location: body.location,
-    bio: body.bio,
-    interests: body.interests,
-    ...(body.avatar !== undefined ? { avatar: body.avatar } : {}),
-  });
-
-  if (!updated) {
-    return res.status(400).json({
-      success: false,
-      error: { message: "Invalid profile details provided." },
-    });
-  }
-
-  return res.status(200).json({
-    success: true,
-    data: {
-      user: updated,
-      users: listUsers(),
-    },
-  });
 });
 
-// GET /api/messages/inbox?user=<key> — return all threads & users for an operator
-router.get("/messages/inbox", (req, res) => {
-  const inbox = getInboxForUser(req.query?.user);
-  if (!inbox) {
-    return res.status(400).json({
-      success: false,
-      error: { message: "Valid 'user' query parameter is required." },
-    });
+// ---- Persistent Per-User AI Chat History (MongoDB) ----
+
+// GET /api/history?user=<name>
+router.get("/history", async (req, res, next) => {
+  try {
+    const userKey = normalizeKey(req.query?.user);
+    if (!userKey) {
+      return res.status(400).json({
+        success: false,
+        error: { message: "Valid 'user' query parameter is required." },
+      });
+    }
+    const conversations = await listUserConversations(userKey);
+    return res.status(200).json({ success: true, data: { conversations } });
+  } catch (error) {
+    return next(error);
   }
-  return res.status(200).json({ success: true, data: inbox });
 });
 
-// GET /api/messages?user=<name>&friend=<name> — fetch 1-on-1 DM thread
-router.get("/messages", (req, res) => {
-  const userKey = normalizeKey(req.query?.user);
-  const friendKey = normalizeKey(req.query?.friend);
-  if (!userKey || !friendKey) {
-    return res.status(400).json({
-      success: false,
-      error: { message: "Both 'user' and 'friend' query parameters are required." },
-    });
+// POST /api/history — save or update a conversation thread for a user
+router.post("/history", async (req, res, next) => {
+  try {
+    const userName = req.body?.user;
+    const conversation = req.body?.conversation;
+    if (!userName || !normalizeKey(userName) || !conversation?.id) {
+      return res.status(400).json({
+        success: false,
+        error: { message: "Valid 'user' and 'conversation' (with id) are required." },
+      });
+    }
+    const saved = await saveUserConversation(userName, conversation);
+    return res.status(200).json({ success: true, data: { conversation: saved } });
+  } catch (error) {
+    return next(error);
   }
-  return res.status(200).json({
-    success: true,
-    data: getThreadMessages(userKey, friendKey),
-  });
 });
 
-// POST /api/messages — send a direct message visible to both sender and recipient
-router.post("/messages", (req, res) => {
-  const result = addDirectMessage(req.body?.from, req.body?.to, req.body?.text);
-  if (result.error) {
-    return res.status(400).json({
-      success: false,
-      error: { message: result.error },
-    });
+// DELETE /api/history/:id?user=<name>
+router.delete("/history/:id", async (req, res, next) => {
+  try {
+    const userKey = normalizeKey(req.query?.user);
+    if (!userKey) {
+      return res.status(400).json({
+        success: false,
+        error: { message: "Valid 'user' query parameter is required." },
+      });
+    }
+    const deleted = await deleteUserConversation(userKey, req.params.id);
+    return res.status(200).json({ success: true, data: { deleted } });
+  } catch (error) {
+    return next(error);
   }
-  return res.status(201).json({
-    success: true,
-    data: result,
-  });
+});
+
+// DELETE /api/history?user=<name> — clear all AI chat history for one user
+router.delete("/history", async (req, res, next) => {
+  try {
+    const userKey = normalizeKey(req.query?.user);
+    if (!userKey) {
+      return res.status(400).json({
+        success: false,
+        error: { message: "Valid 'user' query parameter is required." },
+      });
+    }
+    await clearUserConversations(userKey);
+    return res.status(200).json({ success: true, data: { cleared: true } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// ---- Direct Messages (Instagram-style Shared 1-on-1 DMs) ----
+
+// GET /api/messages/inbox?user=<key>
+router.get("/messages/inbox", async (req, res, next) => {
+  try {
+    const inbox = await getInboxForUser(req.query?.user);
+    if (!inbox) {
+      return res.status(400).json({
+        success: false,
+        error: { message: "Valid 'user' query parameter is required." },
+      });
+    }
+    return res.status(200).json({ success: true, data: inbox });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// GET /api/messages?user=<name>&friend=<name>
+router.get("/messages", async (req, res, next) => {
+  try {
+    const userKey = normalizeKey(req.query?.user);
+    const friendKey = normalizeKey(req.query?.friend);
+    if (!userKey || !friendKey) {
+      return res.status(400).json({
+        success: false,
+        error: { message: "Both 'user' and 'friend' query parameters are required." },
+      });
+    }
+    const data = await getThreadMessages(userKey, friendKey);
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// POST /api/messages
+router.post("/messages", async (req, res, next) => {
+  try {
+    const result = await addDirectMessage(req.body?.from, req.body?.to, req.body?.text);
+    if (result.error) {
+      return res.status(400).json({
+        success: false,
+        error: { message: result.error },
+      });
+    }
+    return res.status(201).json({ success: true, data: result });
+  } catch (error) {
+    return next(error);
+  }
 });
 
 export default router;

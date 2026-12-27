@@ -3,6 +3,7 @@ import { validateChatRequest } from "../utils/validators.js";
 import { HF_MODEL, HF_PROVIDER, isTokenConfigured } from "../config/huggingface.js";
 import { getUser, recordAiInteraction } from "../services/storeService.js";
 import { getLiveTimeSnapshot, gatherWebContext } from "../services/webService.js";
+import { getMongoStatus } from "../config/mongodb.js";
 
 /**
  * POST /api/chat
@@ -24,7 +25,7 @@ export async function handleChat(req, res, next) {
 
     // Read safe optional metadata sent by the frontend
     const rawUserName = typeof req.body?.userName === "string" ? req.body.userName.trim().slice(0, 30) : "";
-    const storedProfile = rawUserName ? getUser(rawUserName) : null;
+    const storedProfile = rawUserName ? await getUser(rawUserName) : null;
     const clientProfile = req.body?.userProfile && typeof req.body.userProfile === "object"
       ? req.body.userProfile
       : null;
@@ -45,9 +46,9 @@ export async function handleChat(req, res, next) {
       userProfile: mergedProfile,
     });
 
-    // Track every AI interaction for the Admin Console
+    // Track every AI interaction permanently in MongoDB (for Admin Console)
     const lastUserMessage = validation.messages[validation.messages.length - 1]?.content || "";
-    recordAiInteraction({
+    await recordAiInteraction({
       userName: mergedProfile.name || "Guest",
       conversationId: typeof req.body?.conversationId === "string" ? req.body.conversationId : "default",
       userMessage: lastUserMessage,
@@ -122,10 +123,11 @@ export async function handleLiveScrape(req, res, next) {
 
 /**
  * GET /api/health
- * Safe status endpoint revealing server health and model configuration
- * without ever exposing secrets or tokens.
+ * Safe status endpoint revealing server health, model, and live MongoDB status
+ * without ever exposing secrets or connection strings.
  */
-export function handleHealth(_req, res) {
+export async function handleHealth(_req, res) {
+  const database = await getMongoStatus();
   res.status(200).json({
     success: true,
     data: {
@@ -133,6 +135,7 @@ export function handleHealth(_req, res) {
       model: HF_MODEL,
       provider: HF_PROVIDER,
       configured: isTokenConfigured(),
+      database,
       timestamp: new Date().toISOString(),
     },
   });

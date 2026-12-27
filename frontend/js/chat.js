@@ -5,7 +5,7 @@
  * typewriter reveal animation, regeneration, and error recovery.
  */
 
-import { sendChatMessage } from "./api.js";
+import { sendChatMessage, API_BASE } from "./api.js";
 import { renderMarkdown } from "./markdown.js";
 import {
   loadConversations,
@@ -74,6 +74,76 @@ export class ChatManager {
     this.renderSidebar();
     this.renderChatView();
     setCoreVisualState("idle", this.getCores());
+    this.syncFromServer();
+  }
+
+  /**
+   * Pull this user's saved AI conversations from MongoDB and merge cleanly
+   * with localStorage so chat history follows the user across devices/refreshes.
+   */
+  async syncFromServer() {
+    const userKey = this.userKey;
+    if (!userKey || userKey === "guest") return;
+    try {
+      const res = await fetch(`${API_BASE}/history?user=${encodeURIComponent(userKey)}`);
+      if (!res.ok) return;
+      const json = await res.json();
+      const remoteList = json?.data?.conversations;
+      if (!Array.isArray(remoteList) || this.userKey !== userKey) return;
+
+      const merged = new Map();
+      this.conversations.forEach((c) => merged.set(c.id, c));
+      remoteList.forEach((rc) => {
+        if (!rc?.id || !Array.isArray(rc.messages)) return;
+        const local = merged.get(rc.id);
+        if (!local || String(rc.updatedAt || "") >= String(local.updatedAt || "")) {
+          merged.set(rc.id, rc);
+        }
+      });
+
+      this.conversations = Array.from(merged.values()).sort((a, b) =>
+        String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""))
+      );
+      if (this.activeId && !this.conversations.some((c) => c.id === this.activeId)) {
+        this.activeId = this.conversations[0]?.id || null;
+      }
+      this.persist();
+      this.renderSidebar();
+      this.renderChatView();
+    } catch {
+      // Offline / fallback keeps localStorage history working smoothly
+    }
+  }
+
+  async _syncConversationToServer(conv) {
+    if (!conv || !this.userKey || this.userKey === "guest") return;
+    try {
+      await fetch(`${API_BASE}/history`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user: this.userKey, conversation: conv }),
+      });
+    } catch {
+      // Keep local copy even if offline
+    }
+  }
+
+  async _deleteConversationOnServer(convId) {
+    if (!convId || !this.userKey || this.userKey === "guest") return;
+    try {
+      await fetch(`${API_BASE}/history/${encodeURIComponent(convId)}?user=${encodeURIComponent(this.userKey)}`, {
+        method: "DELETE",
+      });
+    } catch {}
+  }
+
+  async _clearConversationsOnServer() {
+    if (!this.userKey || this.userKey === "guest") return;
+    try {
+      await fetch(`${API_BASE}/history?user=${encodeURIComponent(this.userKey)}`, {
+        method: "DELETE",
+      });
+    } catch {}
   }
 
   getActiveConversation() {
@@ -168,6 +238,7 @@ export class ChatManager {
       this.activeId = this.conversations[0]?.id || null;
     }
     this.persist();
+    this._deleteConversationOnServer(id);
     this.renderSidebar();
     this.renderChatView();
     showToast("Conversation deleted.");
@@ -183,6 +254,7 @@ export class ChatManager {
     this.conversations = [];
     this.activeId = null;
     clearAllStoredConversations(this.userKey);
+    this._clearConversationsOnServer();
     this.renderSidebar();
     this.renderChatView();
     setCoreVisualState("idle", this.getCores());
@@ -332,6 +404,7 @@ export class ChatManager {
       conv.messages.push(assistantMsg);
       conv.updatedAt = assistantMsg.timestamp;
       this.persist();
+      this._syncConversationToServer(conv);
 
       if (this.typingIndicator) this.typingIndicator.hidden = true;
       setCoreVisualState("responding", this.getCores());

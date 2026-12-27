@@ -159,13 +159,13 @@ function decodeHtmlEntities(str) {
 }
 
 function stripTags(html) {
-  return decodeHtmlEntities(
-    String(html || "")
-      .replace(/<script[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style[\s\S]*?<\/style>/gi, " ")
-      .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
-      .replace(/<[^>]+>/g, " ")
-  );
+  const decoded = decodeHtmlEntities(String(html || ""));
+  const cleaned = decoded
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<[^>]+>/g, " ");
+  return decodeHtmlEntities(cleaned);
 }
 
 /**
@@ -532,70 +532,145 @@ async function fetchExchangeRates(prompt) {
 }
 
 // ============================================================================
-// 5. Live News Headlines RSS Scraper (Google News RSS XML)
+// 5. Live Multi-Source News Scraper (Google News RSS + BBC World RSS)
 // ============================================================================
+
+const NEWS_TRIGGER = /\b(news|headlines|breaking|trending|what happened|what'?s happening|whats happening|going on|current events|current affairs|world right now|live updates?|today'?s updates?|updates? today|what is current|what'?s current|top stories|latest events?|major events?)\b/i;
+
+function formatRelativeAge(pubDateStr) {
+  const ts = Date.parse(pubDateStr);
+  if (!Number.isFinite(ts)) return "";
+  const diffMin = Math.floor((Date.now() - ts) / 60000);
+  if (diffMin < 1) return "just now";
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d ago`;
+}
 
 function extractNewsTopic(prompt) {
   const cleaned = String(prompt || "")
-    .replace(/\b(latest|breaking|current|today'?s|today|now|recent|top|give me|show me|tell me|what are|what is|the|news|headlines|updates|about|on|for|in)\b/gi, " ")
-    .replace(/[?.!]+/g, "")
+    .replace(
+      /\b(latest|breaking|current|currently|today'?s|today|now|right now|recent|top|live|big|major|give me|show me|tell me|can you|please|what are|what is|what'?s|whats|happening|going on|world|around the world|in the world|news|headlines|stories|affairs|events?|updates?|about|on|for|in|of|the|me|us|right|a|an|is|are|it|short|crisp|quick|brief|fast|clear|clearly|exact|exactly|real|summary|summarize|list|bullet|points|lines|sentences|few|some|any|more|everything|anything|give|tell|show|explain)\b/gi,
+      " "
+    )
+    .replace(/\b\d+\b/g, " ")
+    .replace(/[?.!,:"'()]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   return cleaned.length >= 2 ? cleaned.slice(0, 100) : "";
 }
 
-async function fetchGoogleNewsRss(prompt) {
-  const topic = extractNewsTopic(prompt);
-  const rssUrl = topic
-    ? `https://news.google.com/rss/search?q=${encodeURIComponent(topic)}&hl=en-US&gl=US&ceid=US:en`
-    : "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en";
+function parseRssItems(xml, defaultSource, limit = 6) {
+  const items = [];
+  const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
+  let m;
 
-  const cacheKey = `news:${topic.toLowerCase() || "top"}`;
+  while ((m = itemRegex.exec(xml)) !== null && items.length < limit) {
+    const block = m[1];
+    const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
+    const linkMatch = block.match(/<link>([\s\S]*?)<\/link>/i);
+    const pubMatch = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
+    const descMatch = block.match(/<description>([\s\S]*?)<\/description>/i);
+    const srcMatch = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
+
+    const title = decodeHtmlEntities(titleMatch?.[1] || "").slice(0, 160);
+    const url = decodeHtmlEntities(linkMatch?.[1] || "");
+    const pubDate = decodeHtmlEntities(pubMatch?.[1] || "");
+    const rawDesc = defaultSource === "Google News" ? "" : stripTags(descMatch?.[1] || "").slice(0, 220);
+    const description = rawDesc && !title.includes(rawDesc.slice(0, 35)) ? rawDesc : "";
+    const sourceName = decodeHtmlEntities(srcMatch?.[1] || defaultSource);
+
+    if (title && isSafePublicUrl(url)) {
+      const ts = Date.parse(pubDate);
+      items.push({
+        title,
+        url,
+        pubDate,
+        age: formatRelativeAge(pubDate),
+        ts: Number.isFinite(ts) ? ts : 0,
+        description,
+        sourceName,
+      });
+    }
+  }
+  return items;
+}
+
+async function fetchLiveRssFeed(url, defaultSource, limit = 6) {
+  try {
+    const res = await fetchWithTimeout(url, 4200);
+    if (!res.ok) return [];
+    const xml = await res.text();
+    return parseRssItems(xml, defaultSource, limit);
+  } catch {
+    return [];
+  }
+}
+
+async function fetchLiveNews(prompt, options = {}) {
+  const topic = extractNewsTopic(prompt);
+  const isIndiaContext =
+    /\b(india|indian|chennai|mumbai|delhi|bengaluru|bangalore|hyderabad|kolkata|tamil nadu|cricket|ipl|bjp|rupee)\b/i.test(prompt) ||
+    (!topic && String(options.userTimezone || "").includes("Kolkata"));
+
+  const regionParams = isIndiaContext ? "hl=en-IN&gl=IN&ceid=IN:en" : "hl=en-US&gl=US&ceid=US:en";
+  const cacheKey = `news:${isIndiaContext ? "in" : "gl"}:${topic.toLowerCase() || "top"}`;
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
-  try {
-    const res = await fetchWithTimeout(rssUrl, 4200);
-    if (!res.ok) return null;
-    const xml = await res.text();
+  const googleUrl = topic
+    ? `https://news.google.com/rss/search?q=${encodeURIComponent(topic)}&${regionParams}`
+    : `https://news.google.com/rss?${regionParams}`;
 
-    const items = [];
-    const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
-    let m;
+  const feedPromises = [fetchLiveRssFeed(googleUrl, "Google News", 6)];
 
-    while ((m = itemRegex.exec(xml)) !== null && items.length < 5) {
-      const block = m[1];
-      const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
-      const linkMatch = block.match(/<link>([\s\S]*?)<\/link>/i);
-      const pubMatch = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
-      const srcMatch = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
-
-      const title = decodeHtmlEntities(titleMatch?.[1] || "").slice(0, 150);
-      const url = decodeHtmlEntities(linkMatch?.[1] || "");
-      const pubDate = decodeHtmlEntities(pubMatch?.[1] || "");
-      const sourceName = decodeHtmlEntities(srcMatch?.[1] || "Google News");
-
-      if (title && isSafePublicUrl(url)) {
-        items.push({ title, url, pubDate, sourceName });
-      }
-    }
-
-    if (items.length === 0) return null;
-
-    const lines = [
-      `LIVE NEWS HEADLINES${topic ? ` (${topic})` : ""}:`,
-      ...items.map((it, i) => `[${i + 1}] ${it.title} — ${it.sourceName}${it.pubDate ? ` (${it.pubDate})` : ""}\n    URL: ${it.url}`),
-    ];
-
-    const result = {
-      contextText: lines.join("\n"),
-      sources: items.slice(0, 4).map(({ title, url }) => ({ title, url })),
-    };
-    setCached(cacheKey, result, 120 * 1000);
-    return result;
-  } catch {
-    return null;
+  // For general/world news, also fetch BBC World RSS in parallel for crisp descriptions
+  if (!topic) {
+    feedPromises.push(fetchLiveRssFeed("https://feeds.bbci.co.uk/news/world/rss.xml", "BBC World", 5));
   }
+
+  const settled = await Promise.all(feedPromises);
+  const combined = [];
+  const seenTitles = new Set();
+
+  for (const list of settled) {
+    for (const item of list) {
+      const normTitle = item.title.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 48);
+      if (seenTitles.has(normTitle)) continue;
+      seenTitles.add(normTitle);
+      combined.push(item);
+    }
+  }
+
+  if (combined.length === 0) return null;
+
+  // Sort newest first so truly breaking/current news appears at the top
+  combined.sort((a, b) => b.ts - a.ts);
+  const topItems = combined.slice(0, 7);
+
+  const label = topic
+    ? `LIVE NEWS HEADLINES (${topic})`
+    : isIndiaContext
+      ? "LIVE TOP HEADLINES (India & World — Right Now)"
+      : "LIVE WORLD NEWS HEADLINES (Right Now)";
+
+  const lines = [
+    `${label}:`,
+    ...topItems.map((it, i) => {
+      const agePart = it.age ? `, ${it.age}` : it.pubDate ? `, ${it.pubDate}` : "";
+      const descPart = it.description ? `\n    Summary: ${it.description}` : "";
+      return `[${i + 1}] ${it.title} — ${it.sourceName}${agePart}${descPart}\n    URL: ${it.url}`;
+    }),
+  ];
+
+  const result = {
+    contextText: lines.join("\n"),
+    sources: topItems.slice(0, 5).map(({ title, url }) => ({ title, url })),
+  };
+  setCached(cacheKey, result, 90 * 1000);
+  return result;
 }
 
 // ============================================================================
@@ -744,17 +819,18 @@ export async function gatherWebContext(prompt, options = {}) {
     tasks.push(fetchExchangeRates(text));
   }
 
-  // 5. Live News Headlines RSS
-  if (/\b(news|headlines|breaking|trending|what happened)\b/i.test(text)) {
+  // 5. Live Multi-Source News (Google News RSS + BBC World RSS)
+  if (NEWS_TRIGGER.test(text)) {
     categories.push("news_rss");
-    tasks.push(fetchGoogleNewsRss(text));
+    tasks.push(fetchLiveNews(text, options));
   }
 
-  // 6. General Web Search (when no explicit URL or specialized data already covers everything)
+  // 6. General Web Search (when no explicit URL or specialized data already covers everything,
+  // or alongside specific topic news queries for richer context)
+  const isSpecificNews = categories.includes("news_rss") && extractNewsTopic(text).length >= 3;
   const needsGeneralSearch =
     !urlMatch &&
-    REALTIME_TRIGGER.test(text) &&
-    tasks.length === 0;
+    ((REALTIME_TRIGGER.test(text) && tasks.length === 0) || isSpecificNews);
 
   if (needsGeneralSearch) {
     categories.push("web_search");

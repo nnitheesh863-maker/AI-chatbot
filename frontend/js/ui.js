@@ -145,11 +145,12 @@ export function updateServerStatusUI(health) {
   if (telemetryModel) telemetryModel.textContent = shortModel.toUpperCase().slice(0, 14);
 
   if (health.configured) {
+    const dbLabel = health.database?.connected ? "MongoDB Live" : "Local Store";
     setDot(sidebarDot, "online");
     setDot(headerDot, "online");
-    if (sidebarText) sidebarText.textContent = "AI Connected";
+    if (sidebarText) sidebarText.textContent = health.database?.connected ? "AI + DB Online" : "AI Connected";
     if (banner) banner.hidden = true;
-    if (settingsInfo) settingsInfo.textContent = `Connected · ${health.model}`;
+    if (settingsInfo) settingsInfo.textContent = `Connected · ${health.model} · ${dbLabel}`;
   } else {
     setDot(sidebarDot, "warning");
     setDot(headerDot, "warning");

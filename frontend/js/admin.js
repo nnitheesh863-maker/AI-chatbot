@@ -142,6 +142,13 @@ function renderAll() {
   document.getElementById("kpi-threads").textContent = String(stats.totalDirectThreads);
   document.getElementById("kpi-dms").textContent = String(stats.totalDirectMessages);
 
+  const dbNote = document.getElementById("admin-db-note");
+  if (dbNote) {
+    dbNote.textContent = stats.databaseMode === "mongodb"
+      ? "Storage: MongoDB Atlas LIVE — all accounts, AI chat histories, audit logs & DMs persist permanently."
+      : "Storage: Local fallback mode (set MONGODB_URI to enable permanent MongoDB Atlas storage).";
+  }
+
   // 1. Accounts Table
   const tbody = document.getElementById("accounts-tbody");
   if (tbody) {
