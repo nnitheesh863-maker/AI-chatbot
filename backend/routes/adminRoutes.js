@@ -7,6 +7,7 @@ import {
 } from "../config/adminAuth.js";
 import {
   getAdminOverview,
+  getAdminUserDetail,
   deleteUserByKey,
   deleteAiLogById,
 } from "../services/storeService.js";
@@ -56,6 +57,22 @@ router.get("/admin/export", requireAdmin, async (_req, res, next) => {
     res.setHeader("Content-Type", "application/json");
     res.setHeader("Content-Disposition", `attachment; filename="jarvis-admin-audit-${new Date().toISOString().slice(0, 10)}.json"`);
     return res.status(200).send(JSON.stringify(snapshot, null, 2));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// GET /api/admin/users/:key — complete dossier for a single user
+router.get("/admin/users/:key", requireAdmin, async (req, res, next) => {
+  try {
+    const detail = await getAdminUserDetail(req.params.key);
+    if (!detail) {
+      return res.status(404).json({
+        success: false,
+        error: { message: "User account not found." },
+      });
+    }
+    return res.status(200).json({ success: true, data: detail });
   } catch (error) {
     return next(error);
   }

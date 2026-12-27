@@ -152,6 +152,48 @@
     </main>
   </div>
 
+  <!-- Full User Dossier Modal (opens when admin clicks any user) -->
+  <div class="dossier-overlay" id="user-dossier-modal" hidden role="dialog" aria-modal="true" aria-labelledby="dossier-name">
+    <div class="dossier-card">
+      <div class="dossier-header">
+        <div class="dossier-identity">
+          <div class="dossier-avatar-ring">
+            <div class="dossier-avatar" id="dossier-avatar">U</div>
+          </div>
+          <div class="dossier-meta">
+            <div class="dossier-name-row">
+              <h2 id="dossier-name">User</h2>
+              <span class="dossier-handle" id="dossier-handle">@user</span>
+            </div>
+            <p class="dossier-bio" id="dossier-bio">No bio yet.</p>
+            <p class="dossier-sub" id="dossier-timestamps">—</p>
+          </div>
+        </div>
+        <div class="dossier-top-actions">
+          <button class="btn-ghost" id="dossier-export-btn" type="button">Export JSON</button>
+          <button class="btn-danger" id="dossier-delete-btn" type="button">Delete User</button>
+          <button class="btn-ghost" id="dossier-close-btn" type="button" aria-label="Close user dossier">✕</button>
+        </div>
+      </div>
+
+      <div class="dossier-stats" id="dossier-stats"></div>
+
+      <nav class="tabs dossier-tabs" role="tablist" aria-label="User dossier tabs">
+        <button class="tab is-active" data-dtab="profile" type="button">Profile &amp; Info</button>
+        <button class="tab" data-dtab="conversations" type="button">AI Conversations</button>
+        <button class="tab" data-dtab="logs" type="button">AI Audit Logs</button>
+        <button class="tab" data-dtab="dms" type="button">Direct Messages</button>
+      </nav>
+
+      <div class="dossier-body">
+        <div id="dpanel-profile" class="dpanel"></div>
+        <div id="dpanel-conversations" class="dpanel" hidden></div>
+        <div id="dpanel-logs" class="dpanel" hidden></div>
+        <div id="dpanel-dms" class="dpanel" hidden></div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-stack" id="admin-toast-stack" aria-live="polite"></div>
   <script type="module" src="js/admin.js"></script>
 </body>

@@ -605,3 +605,102 @@ export async function getAdminOverview() {
     directThreads: allThreads,
   };
 }
+
+/**
+ * Return the complete dossier for a single user:
+ * profile, activity metrics, saved AI conversations, AI audit logs, and DM threads.
+ */
+export async function getAdminUserDetail(rawKey) {
+  const key = normalizeKey(rawKey);
+  if (!key) return null;
+
+  const user = await getUser(key);
+  if (!user) return null;
+
+  const db = await getDb();
+  let conversations = [];
+  let aiLogs = [];
+  let directThreads = [];
+  let sentCount = 0;
+  let receivedCount = 0;
+
+  if (db) {
+    const [convDocs, logDocs, dmDocs, userDocs] = await Promise.all([
+      db.collection("conversations").find({ userKey: key }, { projection: { _id: 0, userKey: 0 } }).sort({ updatedAt: -1 }).limit(100).toArray(),
+      db.collection("ai_logs").find({ userKey: key }, { projection: { _id: 0 } }).sort({ timestamp: -1 }).limit(200).toArray(),
+      db.collection("direct_messages").find({ $or: [{ fromKey: key }, { toKey: key }] }, { projection: { _id: 0 } }).sort({ timestamp: 1 }).limit(500).toArray(),
+      db.collection("users").find({}, { projection: { _id: 0, key: 1, name: 1, avatar: 1, handle: 1 } }).toArray(),
+    ]);
+
+    conversations = convDocs;
+    aiLogs = logDocs;
+
+    const userMap = new Map(userDocs.map((u) => [u.key, u]));
+    const grouped = new Map();
+    for (const dm of dmDocs) {
+      if (dm.fromKey === key) sentCount++;
+      else receivedCount++;
+      const list = grouped.get(dm.threadKey) || [];
+      const { threadKey, ...cleanDm } = dm;
+      list.push(cleanDm);
+      grouped.set(threadKey, list);
+    }
+
+    for (const [threadKey, messages] of grouped.entries()) {
+      const [a, b] = threadKey.split("__");
+      const friendKey = a === key ? b : a;
+      const friendInfo = userMap.get(friendKey);
+      directThreads.push({
+        threadKey,
+        friendKey,
+        friendName: friendInfo?.name || friendKey,
+        friendHandle: friendInfo?.handle || friendKey,
+        friendAvatar: friendInfo?.avatar || "",
+        messages,
+        lastTimestamp: messages[messages.length - 1]?.timestamp || "",
+      });
+    }
+  } else {
+    conversations = fallback.conversations.get(key) || [];
+    aiLogs = fallback.aiLogs.filter((l) => l.userKey === key).reverse();
+    for (const [threadKey, messages] of fallback.threads.entries()) {
+      if (!threadKey.split("__").includes(key)) continue;
+      const [a, b] = threadKey.split("__");
+      const friendKey = a === key ? b : a;
+      messages.forEach((m) => {
+        if (m.fromKey === key) sentCount++;
+        else receivedCount++;
+      });
+      directThreads.push({
+        threadKey,
+        friendKey,
+        friendName: fallback.users.get(friendKey)?.name || friendKey,
+        friendHandle: fallback.users.get(friendKey)?.handle || friendKey,
+        friendAvatar: fallback.users.get(friendKey)?.avatar || "",
+        messages,
+        lastTimestamp: messages[messages.length - 1]?.timestamp || "",
+      });
+    }
+  }
+
+  directThreads.sort((x, y) => String(y.lastTimestamp).localeCompare(String(x.lastTimestamp)));
+
+  const imageCount = aiLogs.filter((l) => l.hasImage).length;
+  const webSearchCount = aiLogs.filter((l) => l.usedWebSearch).length;
+
+  return {
+    user,
+    stats: {
+      savedConversations: conversations.length,
+      totalAiTurns: aiLogs.length,
+      directThreads: directThreads.length,
+      dmsSent: sentCount,
+      dmsReceived: receivedCount,
+      imagesAnalyzed: imageCount,
+      webSearches: webSearchCount,
+    },
+    conversations,
+    aiLogs,
+    directThreads,
+  };
+}

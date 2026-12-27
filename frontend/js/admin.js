@@ -175,6 +175,12 @@ function renderAll() {
     } else {
       for (const u of filteredUsers) {
         const tr = document.createElement("tr");
+        tr.className = "clickable-row";
+        tr.title = `Click to inspect everything about ${u.name}`;
+        tr.addEventListener("click", (e) => {
+          if (e.target.closest(".btn-row-del")) return;
+          openUserDossier(u.key);
+        });
 
         const opTd = document.createElement("td");
         const cell = document.createElement("div");
@@ -184,6 +190,13 @@ function renderAll() {
         const nm = document.createElement("strong");
         nm.textContent = u.name;
         info.appendChild(nm);
+        if (u.handle) {
+          const hd = document.createElement("div");
+          hd.style.fontSize = "11px";
+          hd.style.color = "var(--emerald)";
+          hd.textContent = `@${u.handle}`;
+          info.appendChild(hd);
+        }
         if (u.bio) {
           const bio = document.createElement("div");
           bio.className = "op-bio";
@@ -225,12 +238,26 @@ function renderAll() {
         seenTd.textContent = formatDateTime(u.lastSeen);
 
         const actTd = document.createElement("td");
+        const actWrap = document.createElement("div");
+        actWrap.className = "row-actions";
+        const viewBtn = document.createElement("button");
+        viewBtn.type = "button";
+        viewBtn.className = "btn-row-view";
+        viewBtn.textContent = "View";
+        viewBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openUserDossier(u.key);
+        });
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.className = "btn-row-del";
         delBtn.textContent = "Delete";
-        delBtn.addEventListener("click", () => deleteUser(u.key, u.name));
-        actTd.appendChild(delBtn);
+        delBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          deleteUser(u.key, u.name);
+        });
+        actWrap.append(viewBtn, delBtn);
+        actTd.appendChild(actWrap);
 
         tr.append(opTd, phoneTd, emailTd, locTd, intTd, countsTd, seenTd, actTd);
         tbody.appendChild(tr);
@@ -265,9 +292,12 @@ function renderAll() {
         left.style.display = "flex";
         left.style.alignItems = "center";
         left.style.gap = "8px";
-        const u = document.createElement("span");
-        u.className = "log-card__user";
+        const u = document.createElement("button");
+        u.type = "button";
+        u.className = "link-user-btn";
         u.textContent = log.userName;
+        u.title = `Open full dossier for ${log.userName}`;
+        u.addEventListener("click", () => openUserDossier(log.userKey));
         const m = document.createElement("span");
         m.textContent = `· ${log.model}`;
         left.append(u, m);
@@ -482,3 +512,344 @@ if (adminToken) {
 } else {
   showLogin();
 }
+
+// ============================================================================
+// Full User Dossier Modal (everything about a particular user)
+// ============================================================================
+
+const dossierModal = document.getElementById("user-dossier-modal");
+let activeDossier = null;
+let activeDossierTab = "profile";
+
+function closeDossier() {
+  if (dossierModal) dossierModal.hidden = true;
+  activeDossier = null;
+}
+
+function makeInfoTile(label, value, fullWidth = false) {
+  const tile = document.createElement("div");
+  tile.className = `info-tile ${fullWidth ? "info-tile--full" : ""}`;
+  const lbl = document.createElement("span");
+  lbl.className = "info-tile__label";
+  lbl.textContent = label;
+  const val = document.createElement("div");
+  val.textContent = value || "—";
+  tile.append(lbl, val);
+  return tile;
+}
+
+function renderDossier(detail) {
+  const { user, stats, conversations = [], aiLogs = [], directThreads = [] } = detail;
+
+  // Header
+  const avatarEl = document.getElementById("dossier-avatar");
+  if (avatarEl) {
+    avatarEl.innerHTML = "";
+    if (user.avatar && user.avatar.startsWith("data:image/")) {
+      const img = document.createElement("img");
+      img.src = user.avatar;
+      img.alt = user.name;
+      avatarEl.appendChild(img);
+    } else {
+      avatarEl.textContent = (user.name || "?").charAt(0).toUpperCase();
+    }
+  }
+  document.getElementById("dossier-name").textContent = user.name;
+  document.getElementById("dossier-handle").textContent = `@${user.handle || user.key}`;
+  document.getElementById("dossier-bio").textContent = user.bio || "No bio set yet.";
+  document.getElementById("dossier-timestamps").textContent =
+    `Joined: ${formatDateTime(user.createdAt)} · Last Active: ${formatDateTime(user.lastSeen)}`;
+
+  // 6 Metric Pills
+  const statsEl = document.getElementById("dossier-stats");
+  if (statsEl) {
+    statsEl.innerHTML = "";
+    const pills = [
+      ["SAVED CHATS", stats.savedConversations],
+      ["AI TURNS", stats.totalAiTurns],
+      ["DMS SENT", stats.dmsSent],
+      ["DMS RECV", stats.dmsReceived],
+      ["IMAGES", stats.imagesAnalyzed],
+      ["WEB QUERIES", stats.webSearches],
+    ];
+    pills.forEach(([label, num]) => {
+      const box = document.createElement("div");
+      box.className = "dstat";
+      const s = document.createElement("strong");
+      s.textContent = String(num ?? 0);
+      const sp = document.createElement("span");
+      sp.textContent = label;
+      box.append(s, sp);
+      statsEl.appendChild(box);
+    });
+  }
+
+  // Tab 1: Profile & Info
+  const profilePanel = document.getElementById("dpanel-profile");
+  if (profilePanel) {
+    profilePanel.innerHTML = "";
+    const grid = document.createElement("div");
+    grid.className = "info-grid";
+    grid.append(
+      makeInfoTile("DISPLAY NAME", user.name),
+      makeInfoTile("USERNAME / HANDLE", `@${user.handle || user.key}`),
+      makeInfoTile("PHONE NUMBER", user.phone || "Not provided"),
+      makeInfoTile("EMAIL ADDRESS", user.email || "Not provided"),
+      makeInfoTile("LOCATION", user.location || "Not provided"),
+      makeInfoTile("USER KEY", user.key),
+      makeInfoTile("BIO", user.bio || "No bio provided.", true)
+    );
+
+    const intTile = document.createElement("div");
+    intTile.className = "info-tile info-tile--full";
+    const intLbl = document.createElement("span");
+    intLbl.className = "info-tile__label";
+    intLbl.textContent = "INTERESTS";
+    intTile.appendChild(intLbl);
+    if (Array.isArray(user.interests) && user.interests.length > 0) {
+      const wrap = document.createElement("div");
+      wrap.className = "tag-list";
+      user.interests.forEach((tag) => {
+        const chip = document.createElement("span");
+        chip.className = "tag";
+        chip.textContent = tag;
+        wrap.appendChild(chip);
+      });
+      intTile.appendChild(wrap);
+    } else {
+      const none = document.createElement("div");
+      none.textContent = "No interests listed.";
+      intTile.appendChild(none);
+    }
+    grid.appendChild(intTile);
+    profilePanel.appendChild(grid);
+  }
+
+  // Tab 2: Full Saved AI Conversations
+  const convPanel = document.getElementById("dpanel-conversations");
+  if (convPanel) {
+    convPanel.innerHTML = "";
+    if (conversations.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "No saved AI conversations for this user yet.";
+      convPanel.appendChild(empty);
+    } else {
+      conversations.forEach((conv, idx) => {
+        const det = document.createElement("details");
+        det.className = "conv-accordion";
+        if (idx === 0) det.open = true;
+
+        const sum = document.createElement("summary");
+        const t = document.createElement("span");
+        t.textContent = conv.title || "Untitled Conversation";
+        const meta = document.createElement("span");
+        meta.style.fontSize = "11px";
+        meta.style.color = "var(--muted)";
+        meta.textContent = `${(conv.messages || []).length} msgs · ${formatDateTime(conv.updatedAt)}`;
+        sum.append(t, meta);
+        det.appendChild(sum);
+
+        const body = document.createElement("div");
+        body.className = "conv-accordion__msgs";
+        for (const m of conv.messages || []) {
+          const box = document.createElement("div");
+          box.className = `log-msg ${m.role === "user" ? "log-msg--user" : "log-msg--ai"}`;
+          if (m.image && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(m.image)) {
+            const img = document.createElement("img");
+            img.src = m.image;
+            img.alt = "Uploaded image";
+            img.className = "dossier-img-thumb";
+            box.appendChild(img);
+          }
+          const txt = document.createElement("div");
+          txt.textContent = `${m.role === "user" ? user.name.toUpperCase() : "JARVIS"}: ${m.content}`;
+          box.appendChild(txt);
+          body.appendChild(box);
+        }
+        det.appendChild(body);
+        convPanel.appendChild(det);
+      });
+    }
+  }
+
+  // Tab 3: AI Audit Logs
+  const logsPanel = document.getElementById("dpanel-logs");
+  if (logsPanel) {
+    logsPanel.innerHTML = "";
+    if (aiLogs.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "No AI audit logs for this user yet.";
+      logsPanel.appendChild(empty);
+    } else {
+      const list = document.createElement("div");
+      list.className = "logs-list";
+      for (const log of aiLogs) {
+        const card = document.createElement("article");
+        card.className = "log-card";
+        const head = document.createElement("div");
+        head.className = "log-card__head";
+        const left = document.createElement("div");
+        left.style.display = "flex";
+        left.style.gap = "8px";
+        left.style.alignItems = "center";
+        const mdl = document.createElement("span");
+        mdl.textContent = log.model || "openrouter/free";
+        left.appendChild(mdl);
+        if (log.hasImage) {
+          const ib = document.createElement("span");
+          ib.className = "log-web-badge";
+          ib.textContent = "IMAGE";
+          left.appendChild(ib);
+        }
+        if (log.usedWebSearch) {
+          const wb = document.createElement("span");
+          wb.className = "log-web-badge";
+          wb.textContent = "LIVE WEB";
+          left.appendChild(wb);
+        }
+        const right = document.createElement("div");
+        right.style.display = "flex";
+        right.style.gap = "10px";
+        right.style.alignItems = "center";
+        const ts = document.createElement("span");
+        ts.textContent = formatDateTime(log.timestamp);
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "btn-row-del";
+        del.textContent = "Delete";
+        del.addEventListener("click", async () => {
+          await deleteAiLog(log.id);
+          openUserDossier(user.key);
+        });
+        right.append(ts, del);
+        head.append(left, right);
+
+        const qEl = document.createElement("div");
+        qEl.className = "log-msg log-msg--user";
+        qEl.textContent = `USER: ${log.userMessage}`;
+        const aEl = document.createElement("div");
+        aEl.className = "log-msg log-msg--ai";
+        aEl.textContent = `JARVIS: ${log.assistantMessage}`;
+        card.append(head, qEl, aEl);
+        list.appendChild(card);
+      }
+      logsPanel.appendChild(list);
+    }
+  }
+
+  // Tab 4: Direct Messages
+  const dmPanel = document.getElementById("dpanel-dms");
+  if (dmPanel) {
+    dmPanel.innerHTML = "";
+    if (directThreads.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "This user has not sent or received any direct messages yet.";
+      dmPanel.appendChild(empty);
+    } else {
+      const grid = document.createElement("div");
+      grid.className = "threads-grid";
+      for (const t of directThreads) {
+        const card = document.createElement("div");
+        card.className = "thread-card";
+        const head = document.createElement("div");
+        head.className = "thread-card__head";
+        const title = document.createElement("button");
+        title.type = "button";
+        title.className = "link-user-btn";
+        title.textContent = `With ${t.friendName} (@${t.friendHandle})`;
+        title.addEventListener("click", () => openUserDossier(t.friendKey));
+        const count = document.createElement("span");
+        count.textContent = `${t.messages.length} msgs`;
+        head.append(title, count);
+
+        const body = document.createElement("div");
+        body.className = "thread-card__body";
+        for (const msg of t.messages) {
+          const isSent = msg.fromKey === user.key;
+          const row = document.createElement("div");
+          row.className = "dm-audit-row";
+          const meta = document.createElement("div");
+          meta.className = "dm-audit-meta";
+          const badge = document.createElement("span");
+          badge.className = `dm-dir-badge ${isSent ? "" : "dm-dir-badge--recv"}`;
+          badge.textContent = isSent ? "SENT →" : "← RECV";
+          meta.appendChild(badge);
+          meta.append(`${msg.fromName} → ${msg.toName} · ${formatDateTime(msg.timestamp)}`);
+          const txt = document.createElement("div");
+          txt.textContent = msg.text;
+          row.append(meta, txt);
+          body.appendChild(row);
+        }
+        card.append(head, body);
+        grid.appendChild(card);
+      }
+      dmPanel.appendChild(grid);
+    }
+  }
+}
+
+async function openUserDossier(userKey) {
+  if (!adminToken || !dossierModal || !userKey) return;
+  try {
+    const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(userKey)}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const json = await res.json();
+    if (!res.ok || !json?.success) {
+      showToast(json?.error?.message || "Could not load user dossier.", true);
+      return;
+    }
+    activeDossier = json.data;
+    activeDossierTab = "profile";
+    syncDossierTabs();
+    renderDossier(activeDossier);
+    dossierModal.hidden = false;
+  } catch {
+    showToast("Failed to fetch user details.", true);
+  }
+}
+
+function syncDossierTabs() {
+  document.querySelectorAll("[data-dtab]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.dtab === activeDossierTab);
+  });
+  document.getElementById("dpanel-profile").hidden = activeDossierTab !== "profile";
+  document.getElementById("dpanel-conversations").hidden = activeDossierTab !== "conversations";
+  document.getElementById("dpanel-logs").hidden = activeDossierTab !== "logs";
+  document.getElementById("dpanel-dms").hidden = activeDossierTab !== "dms";
+}
+
+document.querySelectorAll("[data-dtab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    activeDossierTab = btn.dataset.dtab;
+    syncDossierTabs();
+  });
+});
+
+document.getElementById("dossier-close-btn")?.addEventListener("click", closeDossier);
+dossierModal?.addEventListener("click", (e) => {
+  if (e.target === dossierModal) closeDossier();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeDossier();
+});
+document.getElementById("dossier-export-btn")?.addEventListener("click", () => {
+  if (!activeDossier) return;
+  const blob = new Blob([JSON.stringify(activeDossier, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `jarvis-user-${activeDossier.user.key}-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast(`Exported dossier for ${activeDossier.user.name}.`);
+});
+document.getElementById("dossier-delete-btn")?.addEventListener("click", async () => {
+  if (!activeDossier) return;
+  const { key, name } = activeDossier.user;
+  await deleteUser(key, name);
+  closeDossier();
+});
