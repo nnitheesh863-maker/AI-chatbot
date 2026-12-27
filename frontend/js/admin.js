@@ -393,7 +393,7 @@ function renderAll() {
 }
 
 async function deleteUser(key, name) {
-  if (!window.confirm(`Remove operator "${name}" from the directory?`)) return;
+  if (!window.confirm(`Permanently delete "${name}" along with their AI chats, logs, and direct messages?`)) return;
   const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(key)}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${adminToken}` },

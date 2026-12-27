@@ -392,31 +392,43 @@ export class MessagesManager {
       if (!json?.success || !json?.data) return;
 
       if (Array.isArray(json.data.users)) {
-        const merged = mergeUsers(json.data.users);
+        const merged = mergeUsers(json.data.users, true);
+        const liveKeys = new Set(merged.map((u) => u.key));
+
+        // If the currently open friend was deleted by Admin, close their thread cleanly
+        if (this.activeFriendKey && !liveKeys.has(this.activeFriendKey)) {
+          this.activeFriendKey = null;
+          this.paneEl?.classList.remove("has-active-thread");
+        }
+
         if (!this.hasSeededUsers) {
           this.seenUserKeys.clear();
-          merged.forEach((u) => { if (u?.key) this.seenUserKeys.add(u.key); });
+          liveKeys.forEach((k) => this.seenUserKeys.add(k));
           this.hasSeededUsers = true;
         } else {
+          // Prune deleted users so they never trigger stale state
+          for (const k of Array.from(this.seenUserKeys)) {
+            if (!liveKeys.has(k)) this.seenUserKeys.delete(k);
+          }
           this._checkForNewUsers(merged);
-        }
-        // Ensure active user stays registered after serverless cold starts
-        if (!merged.some((u) => u.key === me.key)) {
-          this._registerRemoteUser(me.name);
         }
       }
 
       if (Array.isArray(json.data.threads)) {
         const localMap = loadAllDirectThreads();
+        const remoteThreadKeys = new Set();
         for (const remote of json.data.threads) {
           if (!remote?.threadKey || !Array.isArray(remote.messages)) continue;
-          const existing = Array.isArray(localMap[remote.threadKey]) ? localMap[remote.threadKey] : [];
-          const byId = new Map();
-          existing.forEach((m) => byId.set(m.id, m));
-          remote.messages.forEach((m) => byId.set(m.id, m));
-          localMap[remote.threadKey] = Array.from(byId.values()).sort((a, b) =>
+          remoteThreadKeys.add(remote.threadKey);
+          localMap[remote.threadKey] = [...remote.messages].sort((a, b) =>
             String(a.timestamp).localeCompare(String(b.timestamp))
           );
+        }
+        // Remove local cached threads for this user that no longer exist on the server
+        for (const tk of Object.keys(localMap)) {
+          if (tk.split("__").includes(me.key) && !remoteThreadKeys.has(tk)) {
+            delete localMap[tk];
+          }
         }
         saveAllDirectThreads(localMap);
       }

@@ -254,14 +254,24 @@ export async function deleteUserByKey(rawKey) {
 
   const db = await getDb();
   if (db) {
-    const res = await db.collection("users").deleteOne({ key });
-    await db.collection("conversations").deleteMany({ userKey: key });
+    const [res] = await Promise.all([
+      db.collection("users").deleteOne({ key }),
+      db.collection("conversations").deleteMany({ userKey: key }),
+      db.collection("ai_logs").deleteMany({ userKey: key }),
+      db.collection("direct_messages").deleteMany({ $or: [{ fromKey: key }, { toKey: key }] }),
+    ]);
     return res.deletedCount > 0;
   }
 
   if (!fallback.users.has(key)) return false;
   fallback.users.delete(key);
   fallback.conversations.delete(key);
+  fallback.aiLogs = fallback.aiLogs.filter((l) => l.userKey !== key);
+  for (const threadKey of Array.from(fallback.threads.keys())) {
+    if (threadKey.split("__").includes(key)) {
+      fallback.threads.delete(threadKey);
+    }
+  }
   persistFallbackSoon();
   return true;
 }

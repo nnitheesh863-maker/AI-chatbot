@@ -111,12 +111,14 @@ export function registerLocalUser(rawNameOrObj) {
   return record;
 }
 
-export function mergeUsers(remoteUsers = []) {
-  const map = new Map();
-  loadUsers().forEach((u) => map.set(u.key, u));
+export function mergeUsers(remoteUsers = [], authoritative = false) {
+  const existingMap = new Map();
+  loadUsers().forEach((u) => existingMap.set(u.key, u));
+
+  const map = authoritative ? new Map() : new Map(existingMap);
   remoteUsers.forEach((u) => {
     if (u?.key && u?.name) {
-      const prev = map.get(u.key) || {};
+      const prev = existingMap.get(u.key) || {};
       map.set(u.key, {
         key: u.key,
         name: u.name,

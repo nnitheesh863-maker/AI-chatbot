@@ -529,10 +529,31 @@ export function createMessageElement(message, options = {}) {
   timeEl.textContent = formatTime(message.timestamp);
   meta.appendChild(timeEl);
 
-  if (message.role === "assistant") {
-    const actions = document.createElement("div");
-    actions.className = "message-actions";
+  const actions = document.createElement("div");
+  actions.className = "message-actions";
 
+  if (message.role === "user") {
+    const copyQuestionBtn = document.createElement("button");
+    copyQuestionBtn.className = "msg-action-btn";
+    copyQuestionBtn.type = "button";
+    copyQuestionBtn.setAttribute("aria-label", "Copy question");
+    copyQuestionBtn.title = "Copy question";
+    copyQuestionBtn.innerHTML = `${COPY_SVG}<span>Copy</span>`;
+    copyQuestionBtn.addEventListener("click", async () => {
+      const ok = await copyToClipboard(message.content || "");
+      if (ok) {
+        copyQuestionBtn.classList.add("is-done");
+        copyQuestionBtn.querySelector("span").textContent = "Copied";
+        showToast("Question copied to clipboard.", "success");
+        setTimeout(() => {
+          copyQuestionBtn.classList.remove("is-done");
+          copyQuestionBtn.querySelector("span").textContent = "Copy";
+        }, 1800);
+      }
+    });
+    actions.appendChild(copyQuestionBtn);
+    meta.appendChild(actions);
+  } else if (message.role === "assistant") {
     if (!message.isError) {
       const copyBtn = document.createElement("button");
       copyBtn.className = "msg-action-btn";

@@ -1193,6 +1193,10 @@ kbd {
   color: var(--text-muted);
 }
 
+.message-row--user .message-meta {
+  justify-content: flex-end;
+}
+
 .message-actions {
   display: inline-flex;
   align-items: center;
