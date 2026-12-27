@@ -27,6 +27,10 @@ const MAX_MESSAGES_PER_CONVERSATION = 100;
 const MAX_MESSAGES_PER_THREAD = 150;
 const MAX_AI_LOGS = 500;
 const MAX_AVATAR_DATA_URL_LEN = 120000; // Lightweight <= ~90 KB binary avatar limit
+const MAX_DM_IMAGE_DATA_URL_LEN = 460000; // <= ~340 KB compressed binary image
+const MAX_DM_AUDIO_DATA_URL_LEN = 650000; // <= ~480 KB compressed voice note (~25-30s)
+const MAX_SCHEDULE_FUTURE_MS = 30 * 24 * 60 * 60 * 1000; // Up to 30 days ahead
+const TYPING_TTL_MS = 6000;
 
 // ============================================================================
 // Validation & Normalization Helpers
@@ -67,6 +71,32 @@ export function cleanAvatarUrl(value) {
   return null;
 }
 
+export function cleanDmImageUrl(value) {
+  if (value === null || value === undefined || value === "") return "";
+  const raw = String(value).trim();
+  if (raw.length > MAX_DM_IMAGE_DATA_URL_LEN) return null;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(raw)) {
+    return raw;
+  }
+  return null;
+}
+
+export function cleanDmAudioUrl(value) {
+  if (value === null || value === undefined || value === "") return "";
+  const raw = String(value).trim();
+  if (raw.length > MAX_DM_AUDIO_DATA_URL_LEN) return null;
+  if (/^data:audio\/(webm|ogg|mp4|mpeg|wav|x-wav|mp4a-latm|m4a|aac)(?:;[a-z0-9=,._-]+)?;base64,[A-Za-z0-9+/=]+$/i.test(raw)) {
+    return raw;
+  }
+  return null;
+}
+
+function cleanAudioDuration(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.min(180, Math.round(n * 10) / 10);
+}
+
 export function makeThreadKey(keyA, keyB) {
   return [keyA, keyB].sort().join("__");
 }
@@ -82,7 +112,7 @@ function stripMongoId(doc) {
 // ============================================================================
 
 function loadFallbackState() {
-  const empty = { users: new Map(), threads: new Map(), conversations: new Map(), aiLogs: [] };
+  const empty = { users: new Map(), threads: new Map(), conversations: new Map(), aiLogs: [], scheduled: [], typing: new Map() };
   if (IS_VERCEL) return empty;
   try {
     if (!fs.existsSync(STORE_FILE)) return empty;
@@ -104,7 +134,8 @@ function loadFallbackState() {
       });
     }
     const aiLogs = Array.isArray(raw?.aiLogs) ? raw.aiLogs.slice(-MAX_AI_LOGS) : [];
-    return { users, threads, conversations, aiLogs };
+    const scheduled = Array.isArray(raw?.scheduled) ? raw.scheduled.slice(-200) : [];
+    return { users, threads, conversations, aiLogs, scheduled, typing: new Map() };
   } catch {
     return empty;
   }
@@ -128,6 +159,7 @@ function persistFallbackSoon() {
             threads: Object.fromEntries(fallback.threads.entries()),
             conversations: Object.fromEntries(fallback.conversations.entries()),
             aiLogs: fallback.aiLogs,
+            scheduled: fallback.scheduled,
           },
           null,
           2
@@ -259,6 +291,8 @@ export async function deleteUserByKey(rawKey) {
       db.collection("conversations").deleteMany({ userKey: key }),
       db.collection("ai_logs").deleteMany({ userKey: key }),
       db.collection("direct_messages").deleteMany({ $or: [{ fromKey: key }, { toKey: key }] }),
+      db.collection("scheduled_messages").deleteMany({ $or: [{ fromKey: key }, { toKey: key }] }),
+      db.collection("typing_status").deleteMany({ userKey: key }),
     ]);
     return res.deletedCount > 0;
   }
@@ -267,10 +301,14 @@ export async function deleteUserByKey(rawKey) {
   fallback.users.delete(key);
   fallback.conversations.delete(key);
   fallback.aiLogs = fallback.aiLogs.filter((l) => l.userKey !== key);
+  fallback.scheduled = fallback.scheduled.filter((s) => s.fromKey !== key && s.toKey !== key);
   for (const threadKey of Array.from(fallback.threads.keys())) {
     if (threadKey.split("__").includes(key)) {
       fallback.threads.delete(threadKey);
     }
+  }
+  for (const tk of Array.from(fallback.typing.keys())) {
+    if (tk.includes(key)) fallback.typing.delete(tk);
   }
   persistFallbackSoon();
   return true;
@@ -435,27 +473,33 @@ export async function clearUserConversations(rawUserKey) {
 // ============================================================================
 
 export async function getThreadMessages(keyA, keyB) {
+  await flushDueScheduledMessages();
   const threadKey = makeThreadKey(keyA, keyB);
   const db = await getDb();
   if (db) {
-    const messages = await db
-      .collection("direct_messages")
-      .find({ threadKey }, { projection: { _id: 0, threadKey: 0 } })
-      .sort({ timestamp: 1 })
-      .limit(MAX_MESSAGES_PER_THREAD)
-      .toArray();
-    return { threadKey, messages };
+    const [messages, typing] = await Promise.all([
+      db
+        .collection("direct_messages")
+        .find({ threadKey }, { projection: { _id: 0, threadKey: 0 } })
+        .sort({ timestamp: 1 })
+        .limit(MAX_MESSAGES_PER_THREAD)
+        .toArray(),
+      getTypingUsersForUser(keyA),
+    ]);
+    return { threadKey, messages, typingBy: typing[threadKey] || null };
   }
-  return { threadKey, messages: fallback.threads.get(threadKey) || [] };
+  const typing = await getTypingUsersForUser(keyA);
+  return { threadKey, messages: fallback.threads.get(threadKey) || [], typingBy: typing[threadKey] || null };
 }
 
 export async function getInboxForUser(rawUserKey) {
   const userKey = normalizeKey(rawUserKey);
   if (!userKey) return null;
 
+  await flushDueScheduledMessages();
   const db = await getDb();
   if (db) {
-    const [users, allMsgs] = await Promise.all([
+    const [users, allMsgs, typing, scheduled] = await Promise.all([
       listUsers(),
       db
         .collection("direct_messages")
@@ -463,6 +507,8 @@ export async function getInboxForUser(rawUserKey) {
         .sort({ timestamp: 1 })
         .limit(500)
         .toArray(),
+      getTypingUsersForUser(userKey),
+      listScheduledForUser(userKey),
     ]);
 
     const grouped = new Map();
@@ -476,6 +522,8 @@ export async function getInboxForUser(rawUserKey) {
     return {
       users,
       threads: Array.from(grouped.entries()).map(([threadKey, messages]) => ({ threadKey, messages })),
+      typing,
+      scheduled,
     };
   }
 
@@ -484,16 +532,27 @@ export async function getInboxForUser(rawUserKey) {
     if (!threadKey.split("__").includes(userKey)) continue;
     userThreads.push({ threadKey, messages });
   }
-  return { users: await listUsers(), threads: userThreads };
+  return {
+    users: await listUsers(),
+    threads: userThreads,
+    typing: await getTypingUsersForUser(userKey),
+    scheduled: await listScheduledForUser(userKey),
+  };
 }
 
-export async function addDirectMessage(fromName, toName, rawText) {
+export async function addDirectMessage(fromName, toName, rawText, media = {}) {
   const from = await upsertUser(fromName);
   const to = await upsertUser(toName);
   const text = cleanMultilineText(rawText, 1000);
+  const image = cleanDmImageUrl(media?.image);
+  const audio = cleanDmAudioUrl(media?.audio);
+  const audioDuration = cleanAudioDuration(media?.audioDuration);
+
   if (!from || !to) return { error: "Valid sender and recipient names are required (2–30 chars)." };
   if (from.key === to.key) return { error: "Choose a friend other than yourself to send a message." };
-  if (!text) return { error: "Message must be between 1 and 1000 characters." };
+  if (image === null) return { error: "Image must be a PNG, JPEG, WebP, or GIF under 340 KB." };
+  if (audio === null) return { error: "Voice message must be a valid audio recording under 480 KB." };
+  if (!text && !image && !audio) return { error: "Message text, image, or voice note is required." };
 
   const threadKey = makeThreadKey(from.key, to.key);
   const message = {
@@ -503,8 +562,13 @@ export async function addDirectMessage(fromName, toName, rawText) {
     toKey: to.key,
     toName: to.name,
     text,
+    ...(image ? { image } : {}),
+    ...(audio ? { audio, ...(audioDuration !== null ? { audioDuration } : {}) } : {}),
     timestamp: new Date().toISOString(),
   };
+
+  // Clear sender's typing indicator on send
+  setTypingStatus(from.key, to.key, false).catch(() => {});
 
   const db = await getDb();
   if (db) {
@@ -518,6 +582,249 @@ export async function addDirectMessage(fromName, toName, rawText) {
   fallback.threads.set(threadKey, list);
   persistFallbackSoon();
   return { threadKey, message };
+}
+
+// ============================================================================
+// Live Typing Indicators (Cross-Device MongoDB + Fallback)
+// ============================================================================
+
+export async function setTypingStatus(rawFrom, rawTo, isTyping = false) {
+  const fromKey = normalizeKey(rawFrom);
+  const toKey = normalizeKey(rawTo);
+  if (!fromKey || !toKey || fromKey === toKey) return false;
+  const threadKey = makeThreadKey(fromKey, toKey);
+  const now = Date.now();
+
+  const db = await getDb();
+  if (db) {
+    if (isTyping) {
+      await db.collection("typing_status").updateOne(
+        { threadKey, userKey: fromKey },
+        { $set: { threadKey, userKey: fromKey, updatedAt: now } },
+        { upsert: true }
+      );
+    } else {
+      await db.collection("typing_status").deleteOne({ threadKey, userKey: fromKey });
+    }
+    return true;
+  }
+
+  const key = `${threadKey}::${fromKey}`;
+  if (isTyping) {
+    fallback.typing.set(key, { threadKey, userKey: fromKey, updatedAt: now });
+  } else {
+    fallback.typing.delete(key);
+  }
+  return true;
+}
+
+export async function getTypingUsersForUser(rawUserKey) {
+  const userKey = normalizeKey(rawUserKey);
+  if (!userKey) return {};
+  const cutoff = Date.now() - TYPING_TTL_MS;
+  const result = {};
+
+  const db = await getDb();
+  if (db) {
+    const docs = await db
+      .collection("typing_status")
+      .find({ updatedAt: { $gte: cutoff }, userKey: { $ne: userKey } }, { projection: { _id: 0 } })
+      .toArray();
+    for (const d of docs) {
+      if (d.threadKey?.split("__").includes(userKey)) {
+        result[d.threadKey] = d.userKey;
+      }
+    }
+    return result;
+  }
+
+  for (const [k, v] of fallback.typing.entries()) {
+    if (v.updatedAt < cutoff) {
+      fallback.typing.delete(k);
+      continue;
+    }
+    if (v.userKey !== userKey && v.threadKey.split("__").includes(userKey)) {
+      result[v.threadKey] = v.userKey;
+    }
+  }
+  return result;
+}
+
+// ============================================================================
+// Scheduled Direct Messages (Long-Press Send)
+// ============================================================================
+
+export async function scheduleDirectMessage(fromName, toName, payload = {}) {
+  const from = await upsertUser(fromName);
+  const to = await upsertUser(toName);
+  const text = cleanMultilineText(payload?.text, 1000);
+  const image = cleanDmImageUrl(payload?.image);
+  const audio = cleanDmAudioUrl(payload?.audio);
+  const audioDuration = cleanAudioDuration(payload?.audioDuration);
+  const deliverAtDate = new Date(payload?.deliverAt || "");
+
+  if (!from || !to) return { error: "Valid sender and recipient names are required." };
+  if (from.key === to.key) return { error: "Choose a friend other than yourself." };
+  if (image === null) return { error: "Image must be a PNG, JPEG, WebP, or GIF under 340 KB." };
+  if (audio === null) return { error: "Voice message must be a valid audio recording under 480 KB." };
+  if (!text && !image && !audio) return { error: "Message text, image, or voice note is required." };
+  if (Number.isNaN(deliverAtDate.getTime())) return { error: "Please choose a valid delivery date and time." };
+
+  const diffMs = deliverAtDate.getTime() - Date.now();
+  if (diffMs < 5000) return { error: "Scheduled time must be at least a few seconds in the future." };
+  if (diffMs > MAX_SCHEDULE_FUTURE_MS) return { error: "Scheduled time cannot be more than 30 days ahead." };
+
+  const threadKey = makeThreadKey(from.key, to.key);
+  const item = {
+    id: `sch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    threadKey,
+    fromKey: from.key,
+    fromName: from.name,
+    toKey: to.key,
+    toName: to.name,
+    text,
+    ...(image ? { image } : {}),
+    ...(audio ? { audio, ...(audioDuration !== null ? { audioDuration } : {}) } : {}),
+    deliverAt: deliverAtDate.toISOString(),
+    createdAt: new Date().toISOString(),
+  };
+
+  const db = await getDb();
+  if (db) {
+    await db.collection("scheduled_messages").insertOne({ ...item });
+    return {
+      scheduled: {
+        id: item.id,
+        threadKey: item.threadKey,
+        toKey: item.toKey,
+        toName: item.toName,
+        text: item.text,
+        hasImage: Boolean(item.image),
+        hasAudio: Boolean(item.audio),
+        deliverAt: item.deliverAt,
+      },
+    };
+  }
+
+  fallback.scheduled.push(item);
+  persistFallbackSoon();
+  return {
+    scheduled: {
+      id: item.id,
+      threadKey: item.threadKey,
+      toKey: item.toKey,
+      toName: item.toName,
+      text: item.text,
+      hasImage: Boolean(item.image),
+      hasAudio: Boolean(item.audio),
+      deliverAt: item.deliverAt,
+    },
+  };
+}
+
+export async function listScheduledForUser(rawUserKey) {
+  const userKey = normalizeKey(rawUserKey);
+  if (!userKey) return [];
+  const db = await getDb();
+  const docs = db
+    ? await db
+        .collection("scheduled_messages")
+        .find({ fromKey: userKey }, { projection: { _id: 0, image: 0, audio: 0 } })
+        .sort({ deliverAt: 1 })
+        .limit(40)
+        .toArray()
+    : fallback.scheduled.filter((s) => s.fromKey === userKey).sort((a, b) => a.deliverAt.localeCompare(b.deliverAt));
+
+  return docs.map((d) => ({
+    id: d.id,
+    threadKey: d.threadKey,
+    toKey: d.toKey,
+    toName: d.toName,
+    text: d.text || "",
+    hasImage: Boolean(d.image || d.hasImage),
+    hasAudio: Boolean(d.audio || d.hasAudio),
+    deliverAt: d.deliverAt,
+  }));
+}
+
+export async function cancelScheduledMessage(rawUserKey, id) {
+  const userKey = normalizeKey(rawUserKey);
+  const cleanId = cleanText(id, 64);
+  if (!userKey || !cleanId) return false;
+  const db = await getDb();
+  if (db) {
+    const res = await db.collection("scheduled_messages").deleteOne({ id: cleanId, fromKey: userKey });
+    return res.deletedCount > 0;
+  }
+  const idx = fallback.scheduled.findIndex((s) => s.id === cleanId && s.fromKey === userKey);
+  if (idx < 0) return false;
+  fallback.scheduled.splice(idx, 1);
+  persistFallbackSoon();
+  return true;
+}
+
+/**
+ * Atomically move any scheduled messages whose deliverAt <= now into direct_messages.
+ */
+export async function flushDueScheduledMessages() {
+  const nowIso = new Date().toISOString();
+  const db = await getDb();
+  let deliveredCount = 0;
+
+  if (db) {
+    for (let i = 0; i < 15; i++) {
+      const due = await db.collection("scheduled_messages").findOneAndDelete(
+        { deliverAt: { $lte: nowIso } },
+        { sort: { deliverAt: 1 } }
+      );
+      if (!due) break;
+      const msg = {
+        id: `dm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        threadKey: due.threadKey,
+        fromKey: due.fromKey,
+        fromName: due.fromName,
+        toKey: due.toKey,
+        toName: due.toName,
+        text: due.text || "",
+        ...(due.image ? { image: due.image } : {}),
+        ...(due.audio ? { audio: due.audio, ...(due.audioDuration !== undefined ? { audioDuration: due.audioDuration } : {}) } : {}),
+        scheduledFrom: due.deliverAt,
+        timestamp: nowIso,
+      };
+      await db.collection("direct_messages").insertOne(msg);
+      deliveredCount++;
+    }
+    return deliveredCount;
+  }
+
+  const remaining = [];
+  for (const s of fallback.scheduled) {
+    if (s.deliverAt <= nowIso) {
+      const list = fallback.threads.get(s.threadKey) || [];
+      list.push({
+        id: `dm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        fromKey: s.fromKey,
+        fromName: s.fromName,
+        toKey: s.toKey,
+        toName: s.toName,
+        text: s.text || "",
+        ...(s.image ? { image: s.image } : {}),
+        ...(s.audio ? { audio: s.audio, ...(s.audioDuration !== undefined ? { audioDuration: s.audioDuration } : {}) } : {}),
+        scheduledFrom: s.deliverAt,
+        timestamp: nowIso,
+      });
+      if (list.length > MAX_MESSAGES_PER_THREAD) list.splice(0, list.length - MAX_MESSAGES_PER_THREAD);
+      fallback.threads.set(s.threadKey, list);
+      deliveredCount++;
+    } else {
+      remaining.push(s);
+    }
+  }
+  if (deliveredCount > 0) {
+    fallback.scheduled = remaining;
+    persistFallbackSoon();
+  }
+  return deliveredCount;
 }
 
 // ============================================================================

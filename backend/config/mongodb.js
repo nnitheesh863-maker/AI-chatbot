@@ -38,6 +38,10 @@ async function ensureIndexes(db) {
       db.collection("conversations").createIndex({ userKey: 1, updatedAt: -1 }),
       db.collection("direct_messages").createIndex({ threadKey: 1, timestamp: 1 }),
       db.collection("direct_messages").createIndex({ id: 1 }, { unique: true }),
+      db.collection("scheduled_messages").createIndex({ id: 1 }, { unique: true }),
+      db.collection("scheduled_messages").createIndex({ deliverAt: 1 }),
+      db.collection("scheduled_messages").createIndex({ fromKey: 1, deliverAt: 1 }),
+      db.collection("typing_status").createIndex({ threadKey: 1, userKey: 1 }, { unique: true }),
       db.collection("ai_logs").createIndex({ timestamp: -1 }),
       db.collection("ai_logs").createIndex({ userKey: 1, timestamp: -1 }),
     ]);

@@ -547,18 +547,79 @@
               </svg>
             </button>
             <span class="dm-friend__avatar" id="dm-active-avatar">F</span>
-            <span class="dm-main__name" id="dm-active-name">Select a friend</span>
+            <div class="dm-main__identity">
+              <span class="dm-main__name" id="dm-active-name">Select a friend</span>
+              <span class="dm-typing-indicator" id="dm-typing-status" hidden>
+                <span>typing</span>
+                <span class="dm-typing-dots"><i></i><i></i><i></i></span>
+              </span>
+            </div>
             <span class="dm-live-pill">ACTIVE</span>
           </div>
+          <div class="dm-scheduled-bar" id="dm-scheduled-bar" hidden></div>
           <div class="dm-thread" id="dm-thread"></div>
+          <div class="dm-attachment-preview" id="dm-attachment-preview" hidden></div>
+          <div class="dm-recording-bar" id="dm-recording-bar" hidden>
+            <span class="dm-rec-dot"></span>
+            <span class="dm-rec-label">Recording voice note</span>
+            <span class="dm-rec-timer" id="dm-rec-timer">00:00</span>
+            <button class="dm-rec-btn dm-rec-btn--cancel" id="dm-rec-cancel" type="button">Cancel</button>
+            <button class="dm-rec-btn dm-rec-btn--stop" id="dm-rec-stop" type="button">Attach</button>
+          </div>
           <form class="dm-composer" id="dm-form" novalidate>
-            <input type="text" id="dm-input" class="dm-input" placeholder="Write a message to your friend…" maxlength="1000" disabled aria-label="Direct message" />
-            <button class="dm-send-btn" id="dm-send-btn" type="submit" disabled>Send</button>
+            <input type="file" id="dm-image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+            <button class="dm-tool-btn" id="dm-image-btn" type="button" title="Send image" aria-label="Attach image" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="3" />
+                <circle cx="8.5" cy="8.5" r="1.5" />
+                <path d="m21 15-5-5L5 21" />
+              </svg>
+            </button>
+            <button class="dm-tool-btn" id="dm-voice-btn" type="button" title="Record voice message" aria-label="Record voice message" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3" />
+              </svg>
+            </button>
+            <input type="text" id="dm-input" class="dm-input" placeholder="Message, photo, or voice · hold Send to schedule" maxlength="1000" disabled aria-label="Direct message" />
+            <button class="dm-send-btn" id="dm-send-btn" type="submit" disabled title="Tap to send · Hold (or right-click) to schedule">Send</button>
           </form>
         </div>
       </div>
       <div class="dm-footnote">
-        All accounts, profiles, AI chat histories, and direct messages sync permanently via MongoDB Atlas.
+        Live typing · images · voice notes · long-press Send to schedule · synced via MongoDB Atlas.
+      </div>
+    </div>
+  </div>
+
+  <!-- Schedule Message Delivery Modal (Long-Press Send) -->
+  <div class="modal-overlay" id="dm-schedule-modal" hidden role="dialog" aria-modal="true" aria-labelledby="dm-schedule-title">
+    <div class="modal-card dm-schedule-card">
+      <div class="modal-card__header">
+        <h2 id="dm-schedule-title">Schedule Delivery</h2>
+        <button class="icon-btn" id="dm-schedule-close" type="button" aria-label="Close schedule picker">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <div class="dm-schedule-body">
+        <p class="dm-schedule-desc" id="dm-schedule-summary">Choose when to deliver this message.</p>
+        <div class="dm-schedule-presets">
+          <button type="button" class="pill-btn" data-mins="1">+1 min</button>
+          <button type="button" class="pill-btn" data-mins="5">+5 min</button>
+          <button type="button" class="pill-btn" data-mins="30">+30 min</button>
+          <button type="button" class="pill-btn" data-mins="60">+1 hour</button>
+          <button type="button" class="pill-btn" data-preset="tomorrow9">Tomorrow 9 AM</button>
+        </div>
+        <label class="profile-field">
+          <span>Custom Date &amp; Time</span>
+          <input type="datetime-local" id="dm-schedule-input" />
+        </label>
+        <div class="profile-actions">
+          <button class="pill-btn" id="dm-schedule-cancel" type="button">Cancel</button>
+          <button class="auth-submit profile-save-btn" id="dm-schedule-confirm" type="button">Schedule Send</button>
+        </div>
       </div>
     </div>
   </div>

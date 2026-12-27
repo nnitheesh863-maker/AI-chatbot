@@ -5,6 +5,9 @@ import {
   getInboxForUser,
   getThreadMessages,
   addDirectMessage,
+  setTypingStatus,
+  scheduleDirectMessage,
+  cancelScheduledMessage,
   listUserConversations,
   saveUserConversation,
   deleteUserConversation,
@@ -199,10 +202,14 @@ router.get("/messages", async (req, res, next) => {
   }
 });
 
-// POST /api/messages
+// POST /api/messages (supports text, image, and/or voice note)
 router.post("/messages", async (req, res, next) => {
   try {
-    const result = await addDirectMessage(req.body?.from, req.body?.to, req.body?.text);
+    const result = await addDirectMessage(req.body?.from, req.body?.to, req.body?.text, {
+      image: req.body?.image,
+      audio: req.body?.audio,
+      audioDuration: req.body?.audioDuration,
+    });
     if (result.error) {
       return res.status(400).json({
         success: false,
@@ -210,6 +217,55 @@ router.post("/messages", async (req, res, next) => {
       });
     }
     return res.status(201).json({ success: true, data: result });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// POST /api/messages/typing — update live typing heartbeat
+router.post("/messages/typing", async (req, res, next) => {
+  try {
+    const ok = await setTypingStatus(req.body?.from, req.body?.to, Boolean(req.body?.typing));
+    return res.status(200).json({ success: true, data: { updated: ok } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// POST /api/messages/schedule — schedule a message for future delivery (long-press Send)
+router.post("/messages/schedule", async (req, res, next) => {
+  try {
+    const result = await scheduleDirectMessage(req.body?.from, req.body?.to, {
+      text: req.body?.text,
+      image: req.body?.image,
+      audio: req.body?.audio,
+      audioDuration: req.body?.audioDuration,
+      deliverAt: req.body?.deliverAt,
+    });
+    if (result.error) {
+      return res.status(400).json({
+        success: false,
+        error: { message: result.error },
+      });
+    }
+    return res.status(201).json({ success: true, data: result });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// DELETE /api/messages/schedule/:id?user=<key> — cancel a pending scheduled message
+router.delete("/messages/schedule/:id", async (req, res, next) => {
+  try {
+    const userKey = normalizeKey(req.query?.user);
+    if (!userKey) {
+      return res.status(400).json({ success: false, error: { message: "Valid 'user' query parameter is required." } });
+    }
+    const deleted = await cancelScheduledMessage(userKey, req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ success: false, error: { message: "Scheduled message not found." } });
+    }
+    return res.status(200).json({ success: true, data: { deleted: req.params.id } });
   } catch (error) {
     return next(error);
   }

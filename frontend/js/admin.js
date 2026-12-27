@@ -379,9 +379,27 @@ function renderAll() {
           const meta = document.createElement("div");
           meta.className = "dm-audit-meta";
           meta.textContent = `${msg.fromName} → ${msg.toName} · ${formatDateTime(msg.timestamp)}`;
-          const txt = document.createElement("div");
-          txt.textContent = msg.text;
-          row.append(meta, txt);
+          if (msg.image && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(msg.image)) {
+            const img = document.createElement("img");
+            img.src = msg.image;
+            img.alt = "Shared DM image";
+            img.style.cssText = "max-width:200px;max-height:140px;border-radius:8px;margin-top:4px;display:block;border:1px solid rgba(16,249,178,0.25);";
+            row.appendChild(img);
+          }
+          if (msg.audio && /^data:audio\//.test(msg.audio)) {
+            const aud = document.createElement("audio");
+            aud.controls = true;
+            aud.preload = "metadata";
+            aud.src = msg.audio;
+            aud.style.cssText = "width:100%;max-width:260px;height:32px;margin-top:4px;";
+            row.appendChild(aud);
+          }
+          if (msg.text) {
+            const txt = document.createElement("div");
+            txt.textContent = msg.text;
+            row.appendChild(txt);
+          }
+          row.prepend(meta);
           body.appendChild(row);
         }
 
@@ -778,9 +796,27 @@ function renderDossier(detail) {
           badge.textContent = isSent ? "SENT →" : "← RECV";
           meta.appendChild(badge);
           meta.append(`${msg.fromName} → ${msg.toName} · ${formatDateTime(msg.timestamp)}`);
-          const txt = document.createElement("div");
-          txt.textContent = msg.text;
-          row.append(meta, txt);
+          if (msg.image && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(msg.image)) {
+            const img = document.createElement("img");
+            img.src = msg.image;
+            img.alt = "Shared DM image";
+            img.style.cssText = "max-width:200px;max-height:140px;border-radius:8px;margin-top:4px;display:block;border:1px solid rgba(16,249,178,0.25);";
+            row.appendChild(img);
+          }
+          if (msg.audio && /^data:audio\//.test(msg.audio)) {
+            const aud = document.createElement("audio");
+            aud.controls = true;
+            aud.preload = "metadata";
+            aud.src = msg.audio;
+            aud.style.cssText = "width:100%;max-width:260px;height:32px;margin-top:4px;";
+            row.appendChild(aud);
+          }
+          if (msg.text) {
+            const txt = document.createElement("div");
+            txt.textContent = msg.text;
+            row.appendChild(txt);
+          }
+          row.prepend(meta);
           body.appendChild(row);
         }
         card.append(head, body);

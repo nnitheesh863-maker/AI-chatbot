@@ -24,6 +24,94 @@ import {
 import { formatTime, showToast } from "./ui.js";
 
 const BASE_DOC_TITLE = "JARVIS AI — Doomsday Arc Core";
+const TYPING_STORAGE_KEY = "jarvis_ai_dm_typing_v1";
+const TYPING_TTL_MS = 5500;
+const MAX_VOICE_SECONDS = 25;
+const LONG_PRESS_MS = 500;
+
+function formatDuration(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+function formatScheduledTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function toDatetimeLocalValue(date) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function describeMessagePreview(msg) {
+  if (!msg) return "";
+  if (msg.text) return msg.text;
+  if (msg.image && msg.audio) return "📷 Photo & 🎤 Voice message";
+  if (msg.image) return "📷 Photo";
+  if (msg.audio) return `🎤 Voice message${msg.audioDuration ? ` (${formatDuration(msg.audioDuration)})` : ""}`;
+  return "";
+}
+
+function isSafeImageDataUrl(url) {
+  return typeof url === "string" && /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(url);
+}
+
+function isSafeAudioDataUrl(url) {
+  return (
+    typeof url === "string" &&
+    /^data:audio\/(webm|ogg|mp4|mpeg|wav|x-wav|mp4a-latm|m4a|aac)(?:;[a-z0-9=,._-]+)?;base64,[A-Za-z0-9+/=]+$/i.test(url)
+  );
+}
+
+async function compressDmImage(file) {
+  if (!file || !/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
+    throw new Error("Please select a PNG, JPEG, WebP, or GIF image.");
+  }
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Could not read image file."));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error("Invalid image file."));
+    el.src = dataUrl;
+  });
+
+  const maxDim = 960;
+  let w = img.naturalWidth || img.width;
+  let h = img.naturalHeight || img.height;
+  if (w > maxDim || h > maxDim) {
+    const scale = maxDim / Math.max(w, h);
+    w = Math.max(1, Math.round(w * scale));
+    h = Math.max(1, Math.round(h * scale));
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(img, 0, 0, w, h);
+
+  let out = "";
+  for (const quality of [0.82, 0.7, 0.56, 0.44]) {
+    out = canvas.toDataURL("image/webp", quality);
+    if (!out.startsWith("data:image/webp")) {
+      out = canvas.toDataURL("image/jpeg", quality);
+    }
+    if (out.length <= 360000) break;
+  }
+  if (out.length > 440000) {
+    throw new Error("Image is too large even after compression. Try a smaller photo.");
+  }
+  return out;
+}
 
 function playIncomingChime() {
   try {
@@ -58,15 +146,41 @@ export class MessagesManager {
     this.hasSeededUsers = false;
     this.seenIncomingIds = new Set();
     this.seenUserKeys = new Set();
+    this.typingMap = {}; // { [threadKey]: userKey }
+    this.scheduledList = [];
+    this.pendingImage = null;
+    this.pendingAudio = null;
+    this.pendingAudioDuration = 0;
+    this.lastTypingSentAt = 0;
+    this.typingIdleTimer = null;
+    this.mediaRecorder = null;
+    this.mediaStream = null;
+    this.recordChunks = [];
+    this.recordStartAt = 0;
+    this.recordTimer = null;
+    this.recordCancelled = false;
+    this.holdTimer = null;
+    this.longPressTriggered = false;
 
     this.modal = document.getElementById("messages-modal");
     this.friendsList = document.getElementById("dm-friends-list");
     this.threadEl = document.getElementById("dm-thread");
     this.activeNameEl = document.getElementById("dm-active-name");
     this.activeAvatarEl = document.getElementById("dm-active-avatar");
+    this.typingStatusEl = document.getElementById("dm-typing-status");
+    this.scheduledBarEl = document.getElementById("dm-scheduled-bar");
+    this.attachmentPreviewEl = document.getElementById("dm-attachment-preview");
+    this.recordingBarEl = document.getElementById("dm-recording-bar");
+    this.recTimerEl = document.getElementById("dm-rec-timer");
     this.composerForm = document.getElementById("dm-form");
     this.inputEl = document.getElementById("dm-input");
     this.sendBtn = document.getElementById("dm-send-btn");
+    this.imageBtn = document.getElementById("dm-image-btn");
+    this.imageInput = document.getElementById("dm-image-input");
+    this.voiceBtn = document.getElementById("dm-voice-btn");
+    this.scheduleModal = document.getElementById("dm-schedule-modal");
+    this.scheduleInput = document.getElementById("dm-schedule-input");
+    this.scheduleSummary = document.getElementById("dm-schedule-summary");
     this.addFriendForm = document.getElementById("dm-add-friend-form");
     this.addFriendInput = document.getElementById("dm-add-friend-input");
     this.unreadBadge = document.getElementById("messages-unread-badge");
@@ -130,19 +244,131 @@ export class MessagesManager {
     });
 
     this.inputEl?.addEventListener("input", () => {
-      if (this.sendBtn) {
-        this.sendBtn.disabled = !this.activeFriendKey || !this.inputEl.value.trim();
+      this._updateComposerButtons();
+      this._handleLocalTyping();
+    });
+
+    this.inputEl?.addEventListener("blur", () => {
+      this._sendTypingHeartbeat(false);
+    });
+
+    // Paste image straight into DM composer
+    this.inputEl?.addEventListener("paste", async (e) => {
+      const items = Array.from(e.clipboardData?.items || []);
+      const imgItem = items.find((i) => i.type && i.type.startsWith("image/"));
+      if (imgItem && this.activeFriendKey) {
+        e.preventDefault();
+        const file = imgItem.getAsFile();
+        if (file) await this._attachImageFile(file);
       }
     });
 
+    // Drag & drop image onto DM thread
+    this.threadEl?.addEventListener("dragover", (e) => {
+      if (this.activeFriendKey) {
+        e.preventDefault();
+        this.threadEl.classList.add("is-dragover");
+      }
+    });
+    this.threadEl?.addEventListener("dragleave", () => {
+      this.threadEl?.classList.remove("is-dragover");
+    });
+    this.threadEl?.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      this.threadEl?.classList.remove("is-dragover");
+      const file = Array.from(e.dataTransfer?.files || []).find((f) => f.type?.startsWith("image/"));
+      if (file && this.activeFriendKey) await this._attachImageFile(file);
+    });
+
+    // Image picker
+    this.imageBtn?.addEventListener("click", () => {
+      if (this.activeFriendKey) this.imageInput?.click();
+    });
+    this.imageInput?.addEventListener("change", async () => {
+      const file = this.imageInput.files?.[0];
+      this.imageInput.value = "";
+      if (file) await this._attachImageFile(file);
+    });
+
+    // Voice message controls
+    this.voiceBtn?.addEventListener("click", () => {
+      if (this.mediaRecorder) {
+        this._stopRecording(false);
+      } else {
+        this._startRecording();
+      }
+    });
+    document.getElementById("dm-rec-cancel")?.addEventListener("click", () => this._stopRecording(true));
+    document.getElementById("dm-rec-stop")?.addEventListener("click", () => this._stopRecording(false));
+
+    // Long-press Send (500ms) or right-click opens Schedule Delivery picker
+    const startHold = (e) => {
+      if (!this._canSendCurrent() || (e.type === "pointerdown" && e.button !== 0)) return;
+      this.longPressTriggered = false;
+      this.sendBtn?.classList.add("is-holding");
+      clearTimeout(this.holdTimer);
+      this.holdTimer = setTimeout(() => {
+        this.longPressTriggered = true;
+        this.sendBtn?.classList.remove("is-holding");
+        this._openScheduleModal();
+      }, LONG_PRESS_MS);
+    };
+    const cancelHold = () => {
+      clearTimeout(this.holdTimer);
+      this.sendBtn?.classList.remove("is-holding");
+    };
+    this.sendBtn?.addEventListener("pointerdown", startHold);
+    this.sendBtn?.addEventListener("pointerup", cancelHold);
+    this.sendBtn?.addEventListener("pointerleave", cancelHold);
+    this.sendBtn?.addEventListener("pointercancel", cancelHold);
+    this.sendBtn?.addEventListener("contextmenu", (e) => {
+      if (!this._canSendCurrent()) return;
+      e.preventDefault();
+      cancelHold();
+      this._openScheduleModal();
+    });
+
+    // Schedule modal events
+    document.getElementById("dm-schedule-close")?.addEventListener("click", () => this._closeScheduleModal());
+    document.getElementById("dm-schedule-cancel")?.addEventListener("click", () => this._closeScheduleModal());
+    this.scheduleModal?.addEventListener("click", (e) => {
+      if (e.target === this.scheduleModal) this._closeScheduleModal();
+    });
+    this.scheduleModal?.querySelectorAll("[data-mins], [data-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        let target = new Date();
+        if (btn.dataset.mins) {
+          target = new Date(Date.now() + Number(btn.dataset.mins) * 60000);
+        } else if (btn.dataset.preset === "tomorrow9") {
+          target = new Date();
+          target.setDate(target.getDate() + 1);
+          target.setHours(9, 0, 0, 0);
+        }
+        if (this.scheduleInput) this.scheduleInput.value = toDatetimeLocalValue(target);
+      });
+    });
+    document.getElementById("dm-schedule-confirm")?.addEventListener("click", () => this._confirmScheduleSend());
+
     this.composerForm?.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (this.longPressTriggered) {
+        this.longPressTriggered = false;
+        return;
+      }
       await this.sendDirectMessage();
     });
 
-    // Instant Instagram-style cross-tab sync + live notification popups
+    // Instant Instagram-style cross-tab sync + live notification popups + instant typing
     window.addEventListener("storage", (e) => {
       if (!e.key) return;
+      if (e.key === TYPING_STORAGE_KEY) {
+        this._syncLocalTypingSnapshot();
+        if (this.isOpen) {
+          this.renderFriends();
+          this._renderTypingBanner();
+        }
+        return;
+      }
       if (e.key.includes("jarvis_ai_users_")) {
         this._checkForNewUsers(loadUsers());
         if (this.isOpen) this.renderFriends();
@@ -212,7 +438,7 @@ export class MessagesManager {
 
     const preview = document.createElement("span");
     preview.className = "dm-notify-card__text";
-    preview.textContent = msg.text;
+    preview.textContent = describeMessagePreview(msg);
 
     const hint = document.createElement("span");
     hint.className = "dm-notify-card__hint";
@@ -432,14 +658,25 @@ export class MessagesManager {
         }
         saveAllDirectThreads(localMap);
       }
+      if (json.data.typing && typeof json.data.typing === "object") {
+        this.typingMap = { ...this._readLocalTypingMap(), ...json.data.typing };
+      } else {
+        this.typingMap = this._readLocalTypingMap();
+      }
+      if (Array.isArray(json.data.scheduled)) {
+        this.scheduledList = json.data.scheduled;
+      }
     } catch {
       // Stay in localStorage sync mode silently
+      this.typingMap = this._readLocalTypingMap();
     }
 
     this._checkForNewIncoming();
     this.updateUnreadBadge();
     if (this.isOpen) {
       this.renderFriends();
+      this._renderTypingBanner();
+      this._renderScheduledBar();
       if (this.activeFriendKey) {
         this._markRead(this.activeFriendKey);
         this.renderThread();
@@ -518,10 +755,13 @@ export class MessagesManager {
     }
 
     if (this.pollTimer) clearInterval(this.pollTimer);
-    this.pollTimer = setInterval(() => this.syncFromServer(), 3500);
+    this.pollTimer = setInterval(() => this.syncFromServer(), 2400);
   }
 
   close() {
+    this._sendTypingHeartbeat(false);
+    this._stopRecording(true);
+    this._closeScheduleModal();
     this.isOpen = false;
     if (this.modal) this.modal.hidden = true;
     if (this.pollTimer) {
@@ -553,11 +793,17 @@ export class MessagesManager {
   }
 
   selectFriend(friendKey) {
+    if (this.activeFriendKey && this.activeFriendKey !== friendKey) {
+      this._sendTypingHeartbeat(false);
+      this._clearAttachments();
+    }
     this.activeFriendKey = friendKey;
     this._markRead(friendKey);
     this.paneEl?.classList.add("has-active-thread");
     this.renderFriends();
     this.renderThread();
+    this._renderTypingBanner();
+    this._renderScheduledBar();
     this.inputEl?.focus();
     this.updateUnreadBadge();
   }
@@ -647,10 +893,13 @@ export class MessagesManager {
       name.textContent = f.name;
 
       const preview = document.createElement("span");
-      preview.className = "dm-friend__preview";
-      preview.textContent = f.lastMsg
-        ? `${f.lastMsg.fromKey === me?.key ? "You: " : ""}${f.lastMsg.text}`
-        : "Click to message";
+      const isFriendTyping = Boolean(this.typingMap[f.threadKey] && this.typingMap[f.threadKey] === f.key);
+      preview.className = `dm-friend__preview ${isFriendTyping ? "is-typing" : ""}`;
+      preview.textContent = isFriendTyping
+        ? "typing..."
+        : f.lastMsg
+          ? `${f.lastMsg.fromKey === me?.key ? "You: " : ""}${describeMessagePreview(f.lastMsg)}`
+          : "Click to message";
 
       info.append(name, preview);
       btn.append(avatar, info);
@@ -671,7 +920,11 @@ export class MessagesManager {
     if (this.activeNameEl) this.activeNameEl.textContent = "Select a person";
     if (this.activeAvatarEl) this.activeAvatarEl.textContent = "F";
     if (this.inputEl) this.inputEl.disabled = true;
+    if (this.imageBtn) this.imageBtn.disabled = true;
+    if (this.voiceBtn) this.voiceBtn.disabled = true;
     if (this.sendBtn) this.sendBtn.disabled = true;
+    if (this.typingStatusEl) this.typingStatusEl.hidden = true;
+    if (this.scheduledBarEl) this.scheduledBarEl.hidden = true;
     if (this.threadEl) {
       this.threadEl.innerHTML = "";
       const empty = document.createElement("div");
@@ -703,7 +956,11 @@ export class MessagesManager {
       }
     }
     if (this.inputEl) this.inputEl.disabled = false;
-    if (this.sendBtn) this.sendBtn.disabled = !this.inputEl?.value.trim();
+    if (this.imageBtn) this.imageBtn.disabled = false;
+    if (this.voiceBtn) this.voiceBtn.disabled = false;
+    this._updateComposerButtons();
+    this._renderTypingBanner();
+    this._renderScheduledBar();
 
     const threadKey = makeThreadKey(me.key, friend.key);
     const msgs = Array.isArray(loadAllDirectThreads()[threadKey])
@@ -729,11 +986,57 @@ export class MessagesManager {
 
       const bubble = document.createElement("div");
       bubble.className = "dm-msg__bubble";
-      bubble.textContent = msg.text;
+
+      if (msg.image && isSafeImageDataUrl(msg.image)) {
+        const imgBtn = document.createElement("button");
+        imgBtn.type = "button";
+        imgBtn.className = "dm-msg__image-btn";
+        imgBtn.title = "Click to zoom image";
+        const img = document.createElement("img");
+        img.src = msg.image;
+        img.alt = "Shared photo";
+        img.className = "dm-msg__image";
+        imgBtn.appendChild(img);
+        imgBtn.addEventListener("click", () => {
+          const box = document.getElementById("image-lightbox");
+          const boxImg = document.getElementById("lightbox-img");
+          if (box && boxImg) {
+            boxImg.src = msg.image;
+            box.hidden = false;
+          }
+        });
+        bubble.appendChild(imgBtn);
+      }
+
+      if (msg.audio && isSafeAudioDataUrl(msg.audio)) {
+        const voiceWrap = document.createElement("div");
+        voiceWrap.className = "dm-msg__voice";
+        const audio = document.createElement("audio");
+        audio.controls = true;
+        audio.preload = "metadata";
+        audio.src = msg.audio;
+        audio.className = "dm-msg__audio";
+        voiceWrap.appendChild(audio);
+        if (msg.audioDuration) {
+          const dur = document.createElement("span");
+          dur.className = "dm-msg__dur";
+          dur.textContent = formatDuration(msg.audioDuration);
+          voiceWrap.appendChild(dur);
+        }
+        bubble.appendChild(voiceWrap);
+      }
+
+      if (msg.text) {
+        const txt = document.createElement("div");
+        txt.className = "dm-msg__text";
+        txt.textContent = msg.text;
+        bubble.appendChild(txt);
+      }
 
       const meta = document.createElement("div");
       meta.className = "dm-msg__meta";
-      meta.textContent = `${isMine ? "You" : msg.fromName} · ${formatTime(msg.timestamp)}`;
+      const scheduledTag = msg.scheduledFrom ? " · Scheduled" : "";
+      meta.textContent = `${isMine ? "You" : msg.fromName} · ${formatTime(msg.timestamp)}${scheduledTag}`;
 
       row.append(bubble, meta);
       this.threadEl.appendChild(row);
@@ -744,14 +1047,389 @@ export class MessagesManager {
     }
   }
 
+  _canSendCurrent() {
+    return Boolean(
+      this.activeFriendKey &&
+        (this.inputEl?.value.trim() || this.pendingImage || this.pendingAudio)
+    );
+  }
+
+  _updateComposerButtons() {
+    if (this.sendBtn) this.sendBtn.disabled = !this._canSendCurrent();
+  }
+
+  _readLocalTypingMap() {
+    try {
+      const raw = JSON.parse(window.localStorage.getItem(TYPING_STORAGE_KEY) || "{}");
+      const now = Date.now();
+      const me = this.getCurrentUser();
+      const out = {};
+      for (const [k, v] of Object.entries(raw || {})) {
+        if (!v || now - Number(v.at) > TYPING_TTL_MS) continue;
+        if (me && v.userKey !== me.key && k.split("__").includes(me.key)) {
+          out[k] = v.userKey;
+        }
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  _syncLocalTypingSnapshot() {
+    this.typingMap = { ...this.typingMap, ...this._readLocalTypingMap() };
+  }
+
+  _writeLocalTypingBroadcast(threadKey, userKey, isTyping) {
+    try {
+      const raw = JSON.parse(window.localStorage.getItem(TYPING_STORAGE_KEY) || "{}");
+      if (isTyping) {
+        raw[threadKey] = { userKey, at: Date.now() };
+      } else if (raw[threadKey]?.userKey === userKey) {
+        delete raw[threadKey];
+      }
+      window.localStorage.setItem(TYPING_STORAGE_KEY, JSON.stringify(raw));
+    } catch {}
+  }
+
+  _handleLocalTyping() {
+    const me = this.getCurrentUser();
+    if (!me || !this.activeFriendKey) return;
+    const hasText = Boolean(this.inputEl?.value.trim());
+    if (!hasText) {
+      this._sendTypingHeartbeat(false);
+      return;
+    }
+    const now = Date.now();
+    if (now - this.lastTypingSentAt >= 2000) {
+      this._sendTypingHeartbeat(true);
+    }
+    clearTimeout(this.typingIdleTimer);
+    this.typingIdleTimer = setTimeout(() => this._sendTypingHeartbeat(false), 3200);
+  }
+
+  _sendTypingHeartbeat(isTyping) {
+    const me = this.getCurrentUser();
+    const friendKey = this.activeFriendKey;
+    if (!me || !friendKey) return;
+    if (isTyping) this.lastTypingSentAt = Date.now();
+    else {
+      this.lastTypingSentAt = 0;
+      clearTimeout(this.typingIdleTimer);
+    }
+    const threadKey = makeThreadKey(me.key, friendKey);
+    this._writeLocalTypingBroadcast(threadKey, me.key, isTyping);
+    fetch(`${API_BASE}/messages/typing`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: me.key, to: friendKey, typing: Boolean(isTyping) }),
+    }).catch(() => {});
+  }
+
+  _renderTypingBanner() {
+    if (!this.typingStatusEl) return;
+    const me = this.getCurrentUser();
+    if (!me || !this.activeFriendKey) {
+      this.typingStatusEl.hidden = true;
+      return;
+    }
+    const threadKey = makeThreadKey(me.key, this.activeFriendKey);
+    const active = this.typingMap[threadKey] === this.activeFriendKey;
+    this.typingStatusEl.hidden = !active;
+  }
+
+  _renderScheduledBar() {
+    if (!this.scheduledBarEl) return;
+    const me = this.getCurrentUser();
+    if (!me || !this.activeFriendKey) {
+      this.scheduledBarEl.hidden = true;
+      return;
+    }
+    const threadKey = makeThreadKey(me.key, this.activeFriendKey);
+    const items = (this.scheduledList || []).filter((s) => s.threadKey === threadKey);
+    if (items.length === 0) {
+      this.scheduledBarEl.hidden = true;
+      this.scheduledBarEl.innerHTML = "";
+      return;
+    }
+
+    this.scheduledBarEl.hidden = false;
+    this.scheduledBarEl.innerHTML = "";
+    items.slice(0, 3).forEach((s) => {
+      const chip = document.createElement("div");
+      chip.className = "dm-scheduled-chip";
+
+      const txt = document.createElement("span");
+      const preview = s.text
+        ? s.text.slice(0, 28)
+        : s.hasAudio
+          ? "Voice note"
+          : s.hasImage
+            ? "Photo"
+            : "Message";
+      txt.textContent = `⏰ ${preview} · ${formatScheduledTime(s.deliverAt)}`;
+
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "dm-scheduled-cancel";
+      cancel.textContent = "Cancel";
+      cancel.addEventListener("click", () => this._cancelScheduled(s.id));
+
+      chip.append(txt, cancel);
+      this.scheduledBarEl.appendChild(chip);
+    });
+  }
+
+  async _cancelScheduled(id) {
+    const me = this.getCurrentUser();
+    if (!me || !id) return;
+    try {
+      const res = await fetch(`${API_BASE}/messages/schedule/${encodeURIComponent(id)}?user=${encodeURIComponent(me.key)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        this.scheduledList = this.scheduledList.filter((s) => s.id !== id);
+        this._renderScheduledBar();
+        showToast("Scheduled message canceled.", "success");
+      }
+    } catch {
+      showToast("Could not cancel scheduled message.", "error");
+    }
+  }
+
+  async _attachImageFile(file) {
+    try {
+      const compressed = await compressDmImage(file);
+      this.pendingImage = compressed;
+      this._renderAttachmentPreview();
+      this._updateComposerButtons();
+      showToast("Image attached. Tap Send or hold to schedule.");
+    } catch (err) {
+      showToast(err?.message || "Could not attach image.", "error");
+    }
+  }
+
+  async _startRecording() {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      showToast("Voice recording is not supported in this browser.", "error");
+      return;
+    }
+    try {
+      this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+      const pickedMime = mimeTypes.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+      this.mediaRecorder = new MediaRecorder(
+        this.mediaStream,
+        pickedMime ? { mimeType: pickedMime, audioBitsPerSecond: 32000 } : undefined
+      );
+      this.recordChunks = [];
+      this.recordCancelled = false;
+      this.recordStartAt = Date.now();
+
+      this.mediaRecorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) this.recordChunks.push(ev.data);
+      };
+      this.mediaRecorder.onstop = () => {
+        const elapsed = (Date.now() - this.recordStartAt) / 1000;
+        const chunks = this.recordChunks;
+        const mime = this.mediaRecorder?.mimeType || pickedMime || "audio/webm";
+        const wasCancelled = this.recordCancelled;
+        this._cleanupRecorderUI();
+        if (wasCancelled || chunks.length === 0) return;
+
+        const blob = new Blob(chunks, { type: mime });
+        if (blob.size > 460000) {
+          showToast("Voice note is too large. Keep it under ~20 seconds.", "error");
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          this.pendingAudio = String(reader.result || "");
+          this.pendingAudioDuration = Math.min(MAX_VOICE_SECONDS, Math.round(elapsed * 10) / 10);
+          this._renderAttachmentPreview();
+          this._updateComposerButtons();
+          showToast("Voice note ready. Tap Send or hold to schedule.");
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      this.mediaRecorder.start(250);
+      this.voiceBtn?.classList.add("is-recording");
+      if (this.recordingBarEl) this.recordingBarEl.hidden = false;
+      if (this.recTimerEl) this.recTimerEl.textContent = "00:00";
+
+      clearInterval(this.recordTimer);
+      this.recordTimer = setInterval(() => {
+        const secs = Math.floor((Date.now() - this.recordStartAt) / 1000);
+        if (this.recTimerEl) this.recTimerEl.textContent = formatDuration(secs);
+        if (secs >= MAX_VOICE_SECONDS) this._stopRecording(false);
+      }, 400);
+    } catch {
+      showToast("Microphone permission denied or unavailable.", "error");
+      this._cleanupRecorderUI();
+    }
+  }
+
+  _stopRecording(cancel = false) {
+    this.recordCancelled = cancel;
+    if (this.mediaRecorder && this.mediaRecorder.state !== "inactive") {
+      try { this.mediaRecorder.stop(); } catch {}
+    } else {
+      this._cleanupRecorderUI();
+    }
+  }
+
+  _cleanupRecorderUI() {
+    clearInterval(this.recordTimer);
+    this.recordTimer = null;
+    this.mediaRecorder = null;
+    if (this.mediaStream) {
+      this.mediaStream.getTracks().forEach((t) => t.stop());
+      this.mediaStream = null;
+    }
+    this.voiceBtn?.classList.remove("is-recording");
+    if (this.recordingBarEl) this.recordingBarEl.hidden = true;
+  }
+
+  _renderAttachmentPreview() {
+    if (!this.attachmentPreviewEl) return;
+    if (!this.pendingImage && !this.pendingAudio) {
+      this.attachmentPreviewEl.hidden = true;
+      this.attachmentPreviewEl.innerHTML = "";
+      return;
+    }
+    this.attachmentPreviewEl.hidden = false;
+    this.attachmentPreviewEl.innerHTML = "";
+
+    if (this.pendingImage) {
+      const chip = document.createElement("div");
+      chip.className = "dm-att-chip";
+      const thumb = document.createElement("img");
+      thumb.src = this.pendingImage;
+      thumb.alt = "Attached image";
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "×";
+      rm.title = "Remove image";
+      rm.addEventListener("click", () => {
+        this.pendingImage = null;
+        this._renderAttachmentPreview();
+        this._updateComposerButtons();
+      });
+      chip.append(thumb, rm);
+      this.attachmentPreviewEl.appendChild(chip);
+    }
+
+    if (this.pendingAudio) {
+      const chip = document.createElement("div");
+      chip.className = "dm-att-chip dm-att-chip--audio";
+      const audio = document.createElement("audio");
+      audio.controls = true;
+      audio.src = this.pendingAudio;
+      const dur = document.createElement("span");
+      dur.textContent = formatDuration(this.pendingAudioDuration);
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "×";
+      rm.title = "Remove voice note";
+      rm.addEventListener("click", () => {
+        this.pendingAudio = null;
+        this.pendingAudioDuration = 0;
+        this._renderAttachmentPreview();
+        this._updateComposerButtons();
+      });
+      chip.append(audio, dur, rm);
+      this.attachmentPreviewEl.appendChild(chip);
+    }
+  }
+
+  _clearAttachments() {
+    this.pendingImage = null;
+    this.pendingAudio = null;
+    this.pendingAudioDuration = 0;
+    this._renderAttachmentPreview();
+    this._updateComposerButtons();
+  }
+
+  _openScheduleModal() {
+    const friend = loadUsers().find((u) => u.key === this.activeFriendKey);
+    if (!this.scheduleModal || !friend || !this._canSendCurrent()) return;
+    const defTime = new Date(Date.now() + 10 * 60000);
+    if (this.scheduleInput) {
+      this.scheduleInput.min = toDatetimeLocalValue(new Date(Date.now() + 60000));
+      this.scheduleInput.value = toDatetimeLocalValue(defTime);
+    }
+    if (this.scheduleSummary) {
+      this.scheduleSummary.textContent = `Schedule delivery to ${friend.name}. It will deliver automatically at your chosen time.`;
+    }
+    this.scheduleModal.hidden = false;
+  }
+
+  _closeScheduleModal() {
+    if (this.scheduleModal) this.scheduleModal.hidden = true;
+  }
+
+  async _confirmScheduleSend() {
+    const me = this.getCurrentUser();
+    const friend = loadUsers().find((u) => u.key === this.activeFriendKey);
+    const val = this.scheduleInput?.value;
+    if (!me || !friend || !val) {
+      showToast("Pick a valid future date and time.", "error");
+      return;
+    }
+    const deliverDate = new Date(val);
+    if (Number.isNaN(deliverDate.getTime()) || deliverDate.getTime() < Date.now() + 5000) {
+      showToast("Scheduled time must be in the future.", "error");
+      return;
+    }
+
+    const payload = {
+      from: me.name,
+      to: friend.name,
+      text: this.inputEl?.value.trim() || "",
+      ...(this.pendingImage ? { image: this.pendingImage } : {}),
+      ...(this.pendingAudio ? { audio: this.pendingAudio, audioDuration: this.pendingAudioDuration } : {}),
+      deliverAt: deliverDate.toISOString(),
+    };
+
+    try {
+      const res = await fetch(`${API_BASE}/messages/schedule`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success) {
+        showToast(json?.error?.message || "Failed to schedule message.", "error");
+        return;
+      }
+      if (json.data?.scheduled) {
+        this.scheduledList.push(json.data.scheduled);
+        this.scheduledList.sort((a, b) => String(a.deliverAt).localeCompare(String(b.deliverAt)));
+      }
+      if (this.inputEl) this.inputEl.value = "";
+      this._clearAttachments();
+      this._sendTypingHeartbeat(false);
+      this._closeScheduleModal();
+      this._renderScheduledBar();
+      showToast(`Scheduled for ${formatScheduledTime(deliverDate.toISOString())}.`, "success");
+    } catch {
+      showToast("Network error while scheduling message.", "error");
+    }
+  }
+
   async sendDirectMessage() {
     const me = this.getCurrentUser();
     const friend = loadUsers().find((u) => u.key === this.activeFriendKey);
     const text = this.inputEl?.value.trim() || "";
-    if (!me || !friend || !text) return;
+    const image = this.pendingImage;
+    const audio = this.pendingAudio;
+    const audioDuration = this.pendingAudioDuration;
+    if (!me || !friend || (!text && !image && !audio)) return;
 
     this.inputEl.value = "";
-    if (this.sendBtn) this.sendBtn.disabled = true;
+    this._clearAttachments();
+    this._sendTypingHeartbeat(false);
 
     const threadKey = makeThreadKey(me.key, friend.key);
     const localMsg = {
@@ -761,6 +1439,8 @@ export class MessagesManager {
       toKey: friend.key,
       toName: friend.name,
       text,
+      ...(image ? { image } : {}),
+      ...(audio ? { audio, audioDuration } : {}),
       timestamp: new Date().toISOString(),
     };
     this.seenIncomingIds.add(localMsg.id);
@@ -779,7 +1459,13 @@ export class MessagesManager {
       const res = await fetch(`${API_BASE}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from: me.name, to: friend.name, text }),
+        body: JSON.stringify({
+          from: me.name,
+          to: friend.name,
+          text,
+          ...(image ? { image } : {}),
+          ...(audio ? { audio, audioDuration } : {}),
+        }),
       });
       if (res.ok) {
         const json = await res.json();
