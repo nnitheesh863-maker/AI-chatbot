@@ -26,7 +26,7 @@ const MAX_CONVERSATIONS_PER_USER = 100;
 const MAX_MESSAGES_PER_CONVERSATION = 100;
 const MAX_MESSAGES_PER_THREAD = 150;
 const MAX_AI_LOGS = 500;
-const MAX_AVATAR_DATA_URL_LEN = 180000;
+const MAX_AVATAR_DATA_URL_LEN = 120000; // Lightweight <= ~90 KB binary avatar limit
 
 // ============================================================================
 // Validation & Normalization Helpers
@@ -176,10 +176,18 @@ export async function upsertUser(rawName, profilePatch = null) {
       const updatedName = cleanText(profilePatch.name, 30);
       if (updatedName.length >= 2) patch.name = updatedName;
     }
+    if (profilePatch.handle !== undefined) {
+      const cleanHandle = String(profilePatch.handle || "")
+        .toLowerCase()
+        .replace(/^@+/, "")
+        .replace(/[^a-z0-9._]/g, "")
+        .slice(0, 24);
+      patch.handle = cleanHandle;
+    }
     if (profilePatch.phone !== undefined) patch.phone = cleanText(profilePatch.phone, 24);
     if (profilePatch.email !== undefined) patch.email = cleanText(profilePatch.email, 80);
     if (profilePatch.location !== undefined) patch.location = cleanText(profilePatch.location, 60);
-    if (profilePatch.bio !== undefined) patch.bio = cleanMultilineText(profilePatch.bio, 260);
+    if (profilePatch.bio !== undefined) patch.bio = cleanMultilineText(profilePatch.bio, 160);
     if (profilePatch.interests !== undefined) {
       const list = Array.isArray(profilePatch.interests)
         ? profilePatch.interests
@@ -197,6 +205,7 @@ export async function upsertUser(rawName, profilePatch = null) {
     const defaults = {
       key,
       name,
+      handle: key,
       avatar: "",
       phone: "",
       email: "",

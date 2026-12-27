@@ -60,12 +60,13 @@ router.post("/users/profile", async (req, res, next) => {
     if (body.avatar !== undefined && cleanAvatarUrl(body.avatar) === null) {
       return res.status(400).json({
         success: false,
-        error: { message: "Profile image must be a PNG, JPEG, WebP, or GIF under 130 KB." },
+        error: { message: "Profile image must be a lightweight PNG, JPEG, WebP, or GIF under 90 KB." },
       });
     }
 
     const updated = await upsertUser(targetName, {
       name: body.name,
+      handle: body.handle,
       phone: body.phone,
       email: body.email,
       location: body.location,

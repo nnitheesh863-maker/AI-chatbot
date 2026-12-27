@@ -90,6 +90,7 @@ export function registerLocalUser(rawNameOrObj) {
   const record = {
     key,
     name: isObj ? name : prev.name || name,
+    handle: isObj && rawNameOrObj.handle !== undefined ? rawNameOrObj.handle : prev.handle || key,
     avatar: isObj && rawNameOrObj.avatar !== undefined ? rawNameOrObj.avatar : prev.avatar || "",
     phone: isObj && rawNameOrObj.phone !== undefined ? rawNameOrObj.phone : prev.phone || "",
     email: isObj && rawNameOrObj.email !== undefined ? rawNameOrObj.email : prev.email || "",
@@ -119,6 +120,7 @@ export function mergeUsers(remoteUsers = []) {
       map.set(u.key, {
         key: u.key,
         name: u.name,
+        handle: u.handle || prev.handle || u.key,
         avatar: u.avatar || prev.avatar || "",
         phone: u.phone || prev.phone || "",
         email: u.email || prev.email || "",

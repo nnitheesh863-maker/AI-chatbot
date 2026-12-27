@@ -2753,3 +2753,153 @@ kbd {
   border: 1px solid rgba(16, 249, 178, 0.38);
   box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
 }
+
+/* ==========================================================================
+   Instagram-Style Profile Header, Story-Ring Avatar & Live Stats
+   ========================================================================== */
+
+.ig-header {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: linear-gradient(135deg, rgba(16, 249, 178, 0.06), rgba(245, 200, 76, 0.04));
+}
+
+.ig-avatar-ring {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  padding: 3px;
+  background: linear-gradient(135deg, #10f9b2 0%, #2dd4bf 48%, #f5c84c 100%);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 24px rgba(16, 249, 178, 0.28);
+  transition: transform 0.22s var(--ease-spring), box-shadow 0.22s ease;
+}
+
+.ig-avatar-ring:hover {
+  transform: scale(1.04);
+  box-shadow: 0 0 30px rgba(245, 200, 76, 0.42);
+}
+
+.ig-avatar-ring .profile-preview {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  border: 3px solid #04100d;
+  box-shadow: none;
+  font-size: 32px;
+}
+
+.ig-camera-badge {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #02100c;
+  background: linear-gradient(135deg, #10f9b2, #f5c84c);
+  border: 2px solid #04100d;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.ig-camera-badge svg {
+  width: 14px;
+  height: 14px;
+}
+
+.ig-identity {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ig-display-name {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.ig-handle {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--cyan-soft);
+}
+
+.ig-stats {
+  display: flex;
+  gap: 18px;
+  margin: 6px 0 4px;
+}
+
+.ig-stats > div {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.ig-stats strong {
+  font-family: var(--font-display);
+  font-size: 15px;
+  color: var(--text-primary);
+}
+
+.ig-stats span {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.ig-photo-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.ig-btn-sm {
+  padding: 4px 11px;
+  font-size: 11.5px;
+}
+
+.ig-size-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--amber);
+  margin-top: 2px;
+}
+
+.profile-field__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.profile-field__head small {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+@media (max-width: 520px) {
+  .ig-header {
+    flex-direction: column;
+    text-align: center;
+    gap: 12px;
+  }
+  .ig-stats,
+  .ig-photo-btns {
+    justify-content: center;
+  }
+}

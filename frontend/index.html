@@ -558,44 +558,65 @@
         </div>
       </div>
       <div class="dm-footnote">
-        Synced across user switches in this browser &amp; active server sessions (connect a database like Supabase for permanent cross-device sync).
+        All accounts, profiles, AI chat histories, and direct messages sync permanently via MongoDB Atlas.
       </div>
     </div>
   </div>
 
-  <!-- Profile Editor Modal (photo, phone, email, location, interests, bio) -->
+  <!-- Instagram-Style User Profile Card & Editor Modal -->
   <div class="modal-overlay" id="profile-modal" hidden role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
     <div class="modal-card modal-card--profile">
       <div class="modal-card__header">
-        <h2 id="profile-modal-title">Your Profile</h2>
+        <h2 id="profile-modal-title">Edit Profile</h2>
         <button class="icon-btn" id="profile-close-btn" type="button" aria-label="Close profile editor">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
         </button>
       </div>
-      <form class="profile-form" id="profile-form" novalidate>
-        <div class="profile-avatar-row">
-          <div class="profile-preview" id="profile-preview">U</div>
-          <div class="profile-avatar-actions">
-            <label class="pill-btn" for="profile-avatar-input">Upload Photo</label>
-            <input type="file" id="profile-avatar-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
-            <button class="pill-btn" id="profile-remove-avatar-btn" type="button">Remove</button>
-          </div>
-        </div>
 
+      <!-- Instagram-Style Profile Header & Stats -->
+      <div class="ig-header">
+        <label class="ig-avatar-ring" for="profile-avatar-input" title="Click to change profile photo">
+          <div class="profile-preview" id="profile-preview">U</div>
+          <span class="ig-camera-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z" />
+              <circle cx="12" cy="13" r="3" />
+            </svg>
+          </span>
+        </label>
+        <input type="file" id="profile-avatar-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+
+        <div class="ig-identity">
+          <strong class="ig-display-name" id="ig-preview-name">Operator</strong>
+          <span class="ig-handle" id="ig-preview-handle">@operator</span>
+          <div class="ig-stats">
+            <div><strong id="ig-stat-chats">0</strong><span>AI Chats</span></div>
+            <div><strong id="ig-stat-friends">0</strong><span>Friends</span></div>
+            <div><strong id="ig-stat-dms">0</strong><span>Messages</span></div>
+          </div>
+          <div class="ig-photo-btns">
+            <label class="pill-btn ig-btn-sm" for="profile-avatar-input">Change Photo</label>
+            <button class="pill-btn ig-btn-sm" id="profile-remove-avatar-btn" type="button">Remove</button>
+          </div>
+          <span class="ig-size-badge" id="profile-size-badge">Auto-compressed under 35 KB</span>
+        </div>
+      </div>
+
+      <form class="profile-form" id="profile-form" novalidate>
         <div class="profile-grid">
           <label class="profile-field">
-            <span>Display Name</span>
-            <input type="text" id="profile-edit-name" maxlength="30" required />
+            <span>Name</span>
+            <input type="text" id="profile-edit-name" maxlength="30" required placeholder="Your display name" />
+          </label>
+          <label class="profile-field">
+            <span>Username</span>
+            <input type="text" id="profile-edit-handle" maxlength="24" placeholder="@nitheesh" />
           </label>
           <label class="profile-field">
             <span>Phone Number</span>
             <input type="tel" id="profile-edit-phone" maxlength="24" placeholder="+91 98765 43210" />
-          </label>
-          <label class="profile-field">
-            <span>Email</span>
-            <input type="email" id="profile-edit-email" maxlength="80" placeholder="you@example.com" />
           </label>
           <label class="profile-field">
             <span>Location</span>
@@ -604,14 +625,23 @@
         </div>
 
         <label class="profile-field">
-          <span>Interests (comma-separated — helps JARVIS personalize answers)</span>
-          <input type="text" id="profile-edit-interests" maxlength="220" placeholder="AI, Web Dev, Cricket, Movies" />
+          <span class="profile-field__head">
+            <span>Bio</span>
+            <small id="profile-bio-counter">0 / 160</small>
+          </span>
+          <textarea id="profile-edit-bio" rows="2" maxlength="160" placeholder="Write a short bio like Instagram…"></textarea>
         </label>
 
-        <label class="profile-field">
-          <span>Short Bio</span>
-          <textarea id="profile-edit-bio" rows="2" maxlength="260" placeholder="Tell JARVIS a little about yourself…"></textarea>
-        </label>
+        <div class="profile-grid">
+          <label class="profile-field">
+            <span>Email</span>
+            <input type="email" id="profile-edit-email" maxlength="80" placeholder="you@example.com" />
+          </label>
+          <label class="profile-field">
+            <span>Interests</span>
+            <input type="text" id="profile-edit-interests" maxlength="220" placeholder="AI, Coding, Cricket" />
+          </label>
+        </div>
 
         <div class="profile-actions">
           <button class="pill-btn" id="profile-switch-account-btn" type="button">Switch User</button>
