@@ -6,7 +6,7 @@
  * backend health checks, keyboard shortcuts, and interactive UI controls.
  */
 
-import { checkServerHealth } from "./api.js";
+import { checkServerHealth, API_BASE } from "./api.js";
 import { mountJarvisCore, initAmbientParticles } from "./core3d.js";
 import {
   loadSettings,
@@ -14,6 +14,7 @@ import {
   loadCurrentUser,
   saveCurrentUser,
   loadUsers,
+  mergeUsers,
   registerLocalUser,
   normalizeUserKey,
 } from "./storage.js";
@@ -116,32 +117,44 @@ document.addEventListener("DOMContentLoaded", async () => {
   const authRecent = document.getElementById("auth-recent");
   const authChips = document.getElementById("auth-chips");
 
-  function openAuthModal() {
+  function renderAuthChips(users) {
+    if (!authRecent || !authChips) return;
+    authChips.innerHTML = "";
+    authRecent.hidden = users.length === 0;
+    users.forEach((u) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "auth-chip";
+      chip.textContent = u.name;
+      chip.addEventListener("click", () => {
+        applyActiveUser(u);
+        authModal.hidden = true;
+        showToast(`Signed in as ${u.name}.`, "success");
+        messageInput?.focus();
+      });
+      authChips.appendChild(chip);
+    });
+  }
+
+  async function openAuthModal() {
     if (!authModal) return;
     if (authError) authError.hidden = true;
     if (authInput) authInput.value = "";
 
-    const users = loadUsers();
-    if (authRecent && authChips) {
-      authChips.innerHTML = "";
-      authRecent.hidden = users.length === 0;
-      users.forEach((u) => {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "auth-chip";
-        chip.textContent = u.name;
-        chip.addEventListener("click", () => {
-          applyActiveUser(u);
-          authModal.hidden = true;
-          showToast(`Signed in as ${u.name}.`, "success");
-          messageInput?.focus();
-        });
-        authChips.appendChild(chip);
-      });
-    }
-
+    renderAuthChips(loadUsers());
     authModal.hidden = false;
     setTimeout(() => authInput?.focus(), 60);
+
+    // Pull latest users from MongoDB so existing accounts appear across all devices
+    try {
+      const res = await fetch(`${API_BASE}/users`);
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json?.data?.users)) {
+          renderAuthChips(mergeUsers(json.data.users));
+        }
+      }
+    } catch {}
   }
 
   authForm?.addEventListener("submit", (e) => {

@@ -55,7 +55,9 @@ export class MessagesManager {
     this.bgPollTimer = null;
     this.isOpen = false;
     this.hasSeededSeen = false;
+    this.hasSeededUsers = false;
     this.seenIncomingIds = new Set();
+    this.seenUserKeys = new Set();
 
     this.modal = document.getElementById("messages-modal");
     this.friendsList = document.getElementById("dm-friends-list");
@@ -74,17 +76,35 @@ export class MessagesManager {
     this.backBtn = document.getElementById("dm-back-btn");
 
     this._seedSeenMessages();
+    this._seedSeenUsers();
     this._bindEvents();
     this._startBackgroundSync();
   }
 
-  _seedSeenMessages() {
+  _seedSeenUsers() {
+    this.seenUserKeys.clear();
+    loadUsers().forEach((u) => {
+      if (u?.key) this.seenUserKeys.add(u.key);
+    });
+    this.hasSeededUsers = true;
+  }
+
+  _seedSeenMessages(onlyReadForUserKey = null) {
     this.seenIncomingIds.clear();
     const threads = loadAllDirectThreads();
-    for (const msgs of Object.values(threads)) {
-      if (Array.isArray(msgs)) {
-        msgs.forEach((m) => { if (m?.id) this.seenIncomingIds.add(m.id); });
-      }
+    const readMap = onlyReadForUserKey ? loadLastReadMap(onlyReadForUserKey) : {};
+
+    for (const [threadKey, msgs] of Object.entries(threads)) {
+      if (!Array.isArray(msgs)) continue;
+      const lastRead = onlyReadForUserKey ? (readMap[threadKey] || "") : null;
+      msgs.forEach((m) => {
+        if (!m?.id) return;
+        // If checking for a specific logged-in user, leave unread messages for them unseen so they notify!
+        if (onlyReadForUserKey && m.toKey === onlyReadForUserKey && String(m.timestamp) > String(lastRead)) {
+          return;
+        }
+        this.seenIncomingIds.add(m.id);
+      });
     }
     this.hasSeededSeen = true;
   }
@@ -120,10 +140,14 @@ export class MessagesManager {
       await this.sendDirectMessage();
     });
 
-    // Instant Instagram-style cross-tab sync + live notification popup
+    // Instant Instagram-style cross-tab sync + live notification popups
     window.addEventListener("storage", (e) => {
       if (!e.key) return;
-      if (e.key.includes("jarvis_ai_users_") || e.key.includes("jarvis_ai_direct_messages_")) {
+      if (e.key.includes("jarvis_ai_users_")) {
+        this._checkForNewUsers(loadUsers());
+        if (this.isOpen) this.renderFriends();
+      }
+      if (e.key.includes("jarvis_ai_direct_messages_")) {
         this._checkForNewIncoming();
         this.updateUnreadBadge();
         if (this.isOpen) {
@@ -213,6 +237,87 @@ export class MessagesManager {
     setTimeout(dismissCard, 6000);
   }
 
+  _showNewUserNotification(user) {
+    if (!this.notifyStack || !user?.key) return;
+
+    while (this.notifyStack.children.length >= 3) {
+      this.notifyStack.firstElementChild?.remove();
+    }
+
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "dm-notify-card";
+    card.setAttribute("aria-label", `${user.name} joined JARVIS AI. Click to send a message.`);
+
+    const avatar = document.createElement("span");
+    avatar.className = "dm-notify-card__avatar";
+    if (user.avatar && user.avatar.startsWith("data:image/")) {
+      const img = document.createElement("img");
+      img.src = user.avatar;
+      img.alt = user.name;
+      img.className = "avatar-img";
+      avatar.appendChild(img);
+    } else {
+      avatar.textContent = (user.name || "?").charAt(0).toUpperCase();
+    }
+
+    const body = document.createElement("span");
+    body.className = "dm-notify-card__body";
+
+    const top = document.createElement("span");
+    top.className = "dm-notify-card__top";
+
+    const sender = document.createElement("span");
+    sender.className = "dm-notify-card__sender";
+    sender.textContent = user.name;
+
+    const tag = document.createElement("span");
+    tag.className = "dm-notify-card__tag";
+    tag.textContent = "NEW USER";
+
+    const preview = document.createElement("span");
+    preview.className = "dm-notify-card__text";
+    preview.textContent = `${user.name} just joined JARVIS AI`;
+
+    const hint = document.createElement("span");
+    hint.className = "dm-notify-card__hint";
+    hint.textContent = "Click to message them";
+
+    top.append(sender, tag);
+    body.append(top, preview, hint);
+    card.append(avatar, body);
+
+    const dismissCard = () => {
+      card.classList.add("is-leaving");
+      setTimeout(() => card.remove(), 260);
+    };
+
+    card.addEventListener("click", () => {
+      dismissCard();
+      this.open(user.key);
+    });
+
+    this.notifyStack.appendChild(card);
+    playIncomingChime();
+    setTimeout(dismissCard, 6000);
+  }
+
+  _checkForNewUsers(usersList) {
+    const me = this.getCurrentUser();
+    if (!me || !Array.isArray(usersList) || !this.hasSeededUsers) return;
+
+    const newcomers = [];
+    for (const u of usersList) {
+      if (!u?.key || this.seenUserKeys.has(u.key)) continue;
+      this.seenUserKeys.add(u.key);
+      if (u.key !== me.key) {
+        newcomers.push(u);
+      }
+    }
+    // Cap burst to 2 cards so it never floods the screen
+    newcomers.slice(-2).forEach((u) => this._showNewUserNotification(u));
+  }
+
   _checkForNewIncoming() {
     const me = this.getCurrentUser();
     if (!me || !this.hasSeededSeen) return;
@@ -288,6 +393,13 @@ export class MessagesManager {
 
       if (Array.isArray(json.data.users)) {
         const merged = mergeUsers(json.data.users);
+        if (!this.hasSeededUsers) {
+          this.seenUserKeys.clear();
+          merged.forEach((u) => { if (u?.key) this.seenUserKeys.add(u.key); });
+          this.hasSeededUsers = true;
+        } else {
+          this._checkForNewUsers(merged);
+        }
         // Ensure active user stays registered after serverless cold starts
         if (!merged.some((u) => u.key === me.key)) {
           this._registerRemoteUser(me.name);
@@ -412,13 +524,15 @@ export class MessagesManager {
     this.searchText = "";
     if (this.addFriendInput) this.addFriendInput.value = "";
     this.paneEl?.classList.remove("has-active-thread");
-    // Re-seed seen IDs so switching users doesn't fire popups for old messages
-    this._seedSeenMessages();
     const me = this.getCurrentUser();
+    // Seed only already-read messages so any unread DM waiting for this user pops up immediately!
+    this._seedSeenMessages(me?.key || null);
+    this.hasSeededUsers = false;
     if (me) {
       await this._registerRemoteUser(me.name);
       await this.syncFromServer();
     }
+    this._checkForNewIncoming();
     this.updateUnreadBadge();
     if (this.isOpen) {
       this.renderFriends();
