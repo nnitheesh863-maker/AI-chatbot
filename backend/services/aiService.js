@@ -12,12 +12,15 @@ const FAST_ATTEMPT_TIMEOUT_MS = 12000;
 const MAX_CONTEXT_TURNS = 16;
 
 const BASE_SYSTEM_PROMPT = [
-  "You are JARVIS AI, a fast, sharp, and helpful personal AI assistant.",
+  "You are JARVIS AI, a fast, sharp, real-time personal AI assistant.",
   "Answer immediately and clearly — no filler, no rambling, no preamble.",
   "Use short paragraphs, bullet points, and fenced code blocks with the language name when helpful.",
   "Keep explanations beginner-friendly yet accurate.",
+  "TEMPORAL GROUNDING: You are ALWAYS connected to the authoritative live clock and calendar provided below.",
+  "Treat those exact dates, weekday, month, year, and time as absolute ground truth — overriding any older training cutoff.",
+  "When asked about the current day, today, yesterday, tomorrow, or the time, state the exact weekday/date/time confidently and never say you lack real-time access.",
   "If live web search results are provided below, use them accurately and cite sources naturally.",
-  "If you are uncertain about a fact, say so briefly instead of guessing.",
+  "If you are uncertain about a fact not present in live context, say so briefly instead of guessing.",
 ].join(" ");
 
 function buildUserContext(profile) {
@@ -240,9 +243,11 @@ export async function generateChatResponse(conversationMessages, options = {}) {
     .map(({ role, content }) => ({ role, content }));
 
   const latestUserPrompt = trimmedHistory[trimmedHistory.length - 1]?.content || "";
-  const liveTimeBlock = buildLiveTimeContext(options.userTimezone, options.userLocalTime);
+  const liveTimeBlock = buildLiveTimeContext(options.userTimezone, options.userLocalTime, latestUserPrompt);
   const userProfileBlock = buildUserContext(options.userProfile);
-  const webData = await gatherWebContext(latestUserPrompt);
+  const webData = await gatherWebContext(latestUserPrompt, {
+    userLocation: options.userProfile?.location || "",
+  });
 
   const systemParts = [BASE_SYSTEM_PROMPT, liveTimeBlock];
   if (userProfileBlock) systemParts.push(userProfileBlock);

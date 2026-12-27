@@ -2,6 +2,7 @@ import { generateChatResponse } from "../services/aiService.js";
 import { validateChatRequest } from "../utils/validators.js";
 import { HF_MODEL, HF_PROVIDER, isTokenConfigured } from "../config/huggingface.js";
 import { getUser, recordAiInteraction } from "../services/storeService.js";
+import { getLiveTimeSnapshot, gatherWebContext } from "../services/webService.js";
 
 /**
  * POST /api/chat
@@ -63,6 +64,55 @@ export async function handleChat(req, res, next) {
         content: reply.content,
         model: reply.model,
         ...(reply.usedWebSearch ? { usedWebSearch: true, sources: reply.sources } : {}),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+/**
+ * GET /api/live/time
+ * Returns exact real-world current date & time for UTC, user's timezone, or requested city.
+ */
+export function handleLiveTime(req, res) {
+  const tz = typeof req.query?.tz === "string" ? req.query.tz.slice(0, 64) : "";
+  const q = typeof req.query?.q === "string" ? req.query.q.slice(0, 120) : "";
+  return res.status(200).json({
+    success: true,
+    data: getLiveTimeSnapshot(tz, q),
+  });
+}
+
+/**
+ * GET /api/live/scrape?q=<query>&location=<city>
+ * Exposes the live scraper directly (weather, news RSS, crypto, exchange rates, web search, URL).
+ */
+export async function handleLiveScrape(req, res, next) {
+  try {
+    const query = typeof req.query?.q === "string" ? req.query.q.trim().slice(0, 220) : "";
+    if (!query) {
+      return res.status(400).json({
+        success: false,
+        error: { message: "Query parameter 'q' is required." },
+      });
+    }
+    const location = typeof req.query?.location === "string" ? req.query.location.slice(0, 60) : "";
+    const tz = typeof req.query?.tz === "string" ? req.query.tz.slice(0, 64) : "";
+    const [time, web] = await Promise.all([
+      Promise.resolve(getLiveTimeSnapshot(tz, query)),
+      gatherWebContext(query, { userLocation: location }),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        query,
+        time,
+        usedWebSearch: web.usedWebSearch,
+        categories: web.categories,
+        sources: web.sources,
+        context: web.contextText,
       },
     });
   } catch (error) {
