@@ -295,11 +295,22 @@ export class ChatManager {
   }
 
   _buildContextPayload(conv) {
-    // Only send real non-error messages, capped to a sensible context window
-    return conv.messages
+    // Only send real non-error messages, capped to a sensible context window.
+    // Attach image payload only for the latest image-bearing message to stay fast.
+    const filtered = conv.messages
       .filter((m) => !m.isError && (m.role === "user" || m.role === "assistant"))
-      .slice(-MAX_CONTEXT_MESSAGES)
-      .map(({ role, content }) => ({ role, content }));
+      .slice(-MAX_CONTEXT_MESSAGES);
+
+    let lastImgIdx = -1;
+    filtered.forEach((m, idx) => {
+      if (m.role === "user" && m.image) lastImgIdx = idx;
+    });
+
+    return filtered.map((m, idx) => ({
+      role: m.role,
+      content: m.content,
+      ...(m.role === "user" && m.image && idx === lastImgIdx ? { image: m.image } : {}),
+    }));
   }
 
   async _animateTypewriter(mdElement, fullMarkdown) {
@@ -328,15 +339,17 @@ export class ChatManager {
     });
   }
 
-  async sendMessage(rawText) {
-    const content = rawText.trim();
+  async sendMessage(rawText, imageDataUrl = null) {
+    const hasImage = Boolean(imageDataUrl);
+    const content = rawText.trim() || (hasImage ? "Analyze this image in detail and describe clearly what you see." : "");
     if (!content || this.isGenerating) return;
 
-    const conv = this._ensureActiveConversation(content);
+    const conv = this._ensureActiveConversation(hasImage && !rawText.trim() ? "Image Analysis" : content);
     const userMessage = {
       id: makeId("msg"),
       role: "user",
       content,
+      ...(hasImage ? { image: imageDataUrl } : {}),
       timestamp: new Date().toISOString(),
     };
 
@@ -344,6 +357,7 @@ export class ChatManager {
     conv.updatedAt = userMessage.timestamp;
     this._moveToTop(conv.id);
     this.persist();
+    this._syncConversationToServer(conv);
     this.renderSidebar();
     this.renderChatView();
     triggerSonarRipple();

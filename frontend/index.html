@@ -364,13 +364,48 @@
       <!-- Bottom Input Area -->
       <footer class="composer-wrap">
         <form class="composer" id="chat-form" novalidate>
+          <!-- Pending Image Attachment Preview (ChatGPT-style) -->
+          <div class="composer-attachment" id="composer-attachment" hidden>
+            <div class="attachment-chip">
+              <img id="attachment-thumb" class="attachment-chip__img" alt="Selected image preview" />
+              <div class="attachment-chip__meta">
+                <span id="attachment-name" class="attachment-chip__name">image.jpg</span>
+                <span id="attachment-size" class="attachment-chip__size">0 KB</span>
+              </div>
+              <button type="button" id="attachment-remove-btn" class="attachment-chip__remove" aria-label="Remove attached image" title="Remove image">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
           <div class="composer__inner">
+            <input
+              type="file"
+              id="image-upload-input"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              hidden
+            />
+            <button
+              class="btn-attach"
+              id="upload-image-btn"
+              type="button"
+              title="Upload image to analyze (or paste / drag &amp; drop)"
+              aria-label="Upload image"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="3" />
+                <circle cx="8.5" cy="8.5" r="1.6" />
+                <path d="m21 15-4.6-4.6a2 2 0 0 0-2.8 0L5 19" />
+              </svg>
+            </button>
             <textarea
               id="message-input"
               class="composer__input"
               rows="1"
               maxlength="4000"
-              placeholder="Ask JARVIS anything…"
+              placeholder="Ask JARVIS anything, or upload an image to analyze…"
               aria-label="Message JARVIS AI"
             ></textarea>
             <div class="composer__actions">
@@ -609,6 +644,28 @@
 
   <!-- Instagram-style Incoming DM Notification Banner Stack -->
   <div class="dm-notify-stack" id="dm-notify-stack" aria-live="assertive" aria-atomic="true"></div>
+
+  <!-- Drag & Drop Image Overlay -->
+  <div class="drop-overlay" id="drop-overlay" hidden aria-hidden="true">
+    <div class="drop-overlay__card">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <circle cx="8.5" cy="8.5" r="1.6" />
+        <path d="m21 15-4.6-4.6a2 2 0 0 0-2.8 0L5 19" />
+      </svg>
+      <span>Drop image here to analyze with JARVIS Vision</span>
+    </div>
+  </div>
+
+  <!-- Full-size Image Lightbox -->
+  <div class="modal-overlay image-lightbox" id="image-lightbox" hidden role="dialog" aria-modal="true" aria-label="Image preview">
+    <button class="icon-btn image-lightbox__close" id="lightbox-close-btn" type="button" aria-label="Close image preview">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+        <path d="M18 6 6 18M6 6l12 12" />
+      </svg>
+    </button>
+    <img id="lightbox-img" class="image-lightbox__img" alt="Zoomed image" />
+  </div>
 
   <!-- Toast Notifications -->
   <div class="toast-stack" id="toast-stack" aria-live="polite" aria-atomic="true"></div>

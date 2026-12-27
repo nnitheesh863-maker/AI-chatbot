@@ -1,18 +1,31 @@
 export const MAX_MESSAGES = 40;
 export const MAX_USER_MESSAGE_LENGTH = 4000;
 export const MAX_ASSISTANT_MESSAGE_LENGTH = 12000;
+export const MAX_IMAGE_DATA_URL_LENGTH = 1_800_000; // ~1.35 MB binary after base64
 export const ALLOWED_CLIENT_ROLES = new Set(["user", "assistant"]);
+export const DEFAULT_IMAGE_PROMPT = "Analyze this image in detail and describe clearly what you see.";
+
+const IMAGE_DATA_URL_REGEX = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 
 /**
  * Remove null bytes and normalize line endings while preserving user formatting.
  */
 export function sanitizeMessageText(text) {
-  return text.replace(/\0/g, "").replace(/\r\n/g, "\n").trim();
+  return String(text || "").replace(/\0/g, "").replace(/\r\n/g, "\n").trim();
+}
+
+/**
+ * Strictly validate an uploaded image data URL (rejects SVGs, HTML, and external URLs).
+ */
+export function isValidImageDataUrl(value) {
+  if (typeof value !== "string") return false;
+  if (value.length < 32 || value.length > MAX_IMAGE_DATA_URL_LENGTH) return false;
+  return IMAGE_DATA_URL_REGEX.test(value);
 }
 
 /**
  * Validate the body of POST /api/chat.
- * Returns { valid: true, messages, options } or { valid: false, message }.
+ * Supports optional `image` (base64 data URL) on user messages for vision analysis.
  */
 export function validateChatRequest(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -40,7 +53,7 @@ export function validateChatRequest(body) {
       return { valid: false, message: `Message at index ${i} must be an object.` };
     }
 
-    const { role, content } = entry;
+    const { role, content, image } = entry;
     if (typeof role !== "string" || !ALLOWED_CLIENT_ROLES.has(role)) {
       return {
         valid: false,
@@ -48,11 +61,28 @@ export function validateChatRequest(body) {
       };
     }
 
-    if (typeof content !== "string") {
+    let validImage = null;
+    if (image !== undefined && image !== null && image !== "") {
+      if (role !== "user") {
+        return { valid: false, message: "Only user messages may attach images." };
+      }
+      if (!isValidImageDataUrl(image)) {
+        return {
+          valid: false,
+          message: "Attached image must be a valid PNG, JPEG, WebP, or GIF under 1.3 MB.",
+        };
+      }
+      validImage = image;
+    }
+
+    if (typeof content !== "string" && !validImage) {
       return { valid: false, message: `Message content at index ${i} must be a string.` };
     }
 
-    const cleaned = sanitizeMessageText(content);
+    let cleaned = sanitizeMessageText(content);
+    if (!cleaned && validImage) {
+      cleaned = DEFAULT_IMAGE_PROMPT;
+    }
     if (!cleaned) {
       return { valid: false, message: "Messages cannot be empty or whitespace only." };
     }
@@ -65,7 +95,11 @@ export function validateChatRequest(body) {
       };
     }
 
-    cleanedMessages.push({ role, content: cleaned });
+    cleanedMessages.push({
+      role,
+      content: cleaned,
+      ...(validImage ? { image: validImage } : {}),
+    });
   }
 
   const lastMessage = cleanedMessages[cleanedMessages.length - 1];

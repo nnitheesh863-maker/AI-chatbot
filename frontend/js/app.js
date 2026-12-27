@@ -234,6 +234,124 @@ document.addEventListener("DOMContentLoaded", async () => {
   const chatViewport = document.getElementById("chat-viewport");
   const scrollBottomBtn = document.getElementById("scroll-bottom-btn");
 
+  // Image attachment elements (ChatGPT-style Vision Upload)
+  const uploadImageBtn = document.getElementById("upload-image-btn");
+  const imageInput = document.getElementById("image-upload-input");
+  const attachmentBar = document.getElementById("composer-attachment");
+  const attachmentThumb = document.getElementById("attachment-thumb");
+  const attachmentName = document.getElementById("attachment-name");
+  const attachmentSize = document.getElementById("attachment-size");
+  const attachmentRemoveBtn = document.getElementById("attachment-remove-btn");
+  const dropOverlay = document.getElementById("drop-overlay");
+  const lightbox = document.getElementById("image-lightbox");
+
+  let pendingImage = null; // { dataUrl, name, sizeKB }
+
+  function compressChatImage(file, maxSide = 1024, quality = 0.8) {
+    return new Promise((resolve, reject) => {
+      if (!file || !/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
+        return reject(new Error("Please choose a PNG, JPG, WebP, or GIF image."));
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Could not read image file."));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Invalid or corrupted image file."));
+        img.onload = () => {
+          const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL("image/jpeg", quality);
+          const sizeKB = Math.max(1, Math.round((dataUrl.length * 3) / 4 / 1024));
+          resolve({ dataUrl, name: file.name || "image.jpg", sizeKB });
+        };
+        img.src = String(reader.result);
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function clearPendingImage() {
+    pendingImage = null;
+    if (attachmentBar) attachmentBar.hidden = true;
+    if (attachmentThumb) attachmentThumb.removeAttribute("src");
+    if (imageInput) imageInput.value = "";
+    syncInputUI();
+  }
+
+  async function attachImageFile(file) {
+    try {
+      const processed = await compressChatImage(file);
+      pendingImage = processed;
+      if (attachmentThumb) attachmentThumb.src = processed.dataUrl;
+      if (attachmentName) attachmentName.textContent = processed.name;
+      if (attachmentSize) attachmentSize.textContent = `${processed.sizeKB} KB`;
+      if (attachmentBar) attachmentBar.hidden = false;
+      syncInputUI();
+      messageInput?.focus();
+    } catch (err) {
+      showToast(err?.message || "Could not attach image.", "error");
+    }
+  }
+
+  uploadImageBtn?.addEventListener("click", () => imageInput?.click());
+  imageInput?.addEventListener("change", () => {
+    const file = imageInput.files?.[0];
+    if (file) attachImageFile(file);
+  });
+  attachmentRemoveBtn?.addEventListener("click", clearPendingImage);
+
+  // Paste screenshot from clipboard (Ctrl+V)
+  messageInput?.addEventListener("paste", (e) => {
+    const items = e.clipboardData?.items || [];
+    for (const item of items) {
+      if (item.type?.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          attachImageFile(file);
+          return;
+        }
+      }
+    }
+  });
+
+  // Drag-and-drop image anywhere onto the app
+  let dragCounter = 0;
+  window.addEventListener("dragenter", (e) => {
+    if (e.dataTransfer?.types?.includes("Files")) {
+      dragCounter++;
+      if (dropOverlay) dropOverlay.hidden = false;
+    }
+  });
+  window.addEventListener("dragleave", () => {
+    dragCounter = Math.max(0, dragCounter - 1);
+    if (dragCounter === 0 && dropOverlay) dropOverlay.hidden = true;
+  });
+  window.addEventListener("dragover", (e) => {
+    if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+  });
+  window.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dragCounter = 0;
+    if (dropOverlay) dropOverlay.hidden = true;
+    const file = e.dataTransfer?.files?.[0];
+    if (file && file.type.startsWith("image/")) attachImageFile(file);
+  });
+
+  // Lightbox close handlers
+  document.getElementById("lightbox-close-btn")?.addEventListener("click", () => {
+    if (lightbox) lightbox.hidden = true;
+  });
+  lightbox?.addEventListener("click", (e) => {
+    if (e.target === lightbox) lightbox.hidden = true;
+  });
+
   function syncInputUI() {
     if (!messageInput || !sendBtn) return;
     messageInput.style.height = "auto";
@@ -241,7 +359,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     const len = messageInput.value.length;
     const hasText = messageInput.value.trim().length > 0;
-    sendBtn.disabled = !hasText || chat.isGenerating;
+    sendBtn.disabled = (!hasText && !pendingImage) || chat.isGenerating;
 
     if (charCounter) {
       if (len >= MAX_INPUT_LEN - 400) {
@@ -268,10 +386,12 @@ document.addEventListener("DOMContentLoaded", async () => {
       return;
     }
     const text = messageInput?.value || "";
-    if (!text.trim() || chat.isGenerating) return;
+    const imageToSend = pendingImage?.dataUrl || null;
+    if ((!text.trim() && !imageToSend) || chat.isGenerating) return;
     messageInput.value = "";
+    clearPendingImage();
     syncInputUI();
-    await chat.sendMessage(text);
+    await chat.sendMessage(text, imageToSend);
     syncInputUI();
   });
 
@@ -432,6 +552,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       closeSettings();
       profileEditor.close();
       messages.close();
+      if (lightbox) lightbox.hidden = true;
       setSidebarOpen(false);
     }
   });

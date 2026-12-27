@@ -82,8 +82,8 @@ app.use(
   })
 );
 
-// Body parsing with strict size limit (allows small compressed profile avatars)
-app.use(express.json({ limit: "512kb" }));
+// Body parsing with strict size limit (allows compressed vision images & avatars)
+app.use(express.json({ limit: "3mb" }));
 
 // Rate limiting on chat API to prevent abuse
 const chatLimiter = rateLimit({

@@ -9,7 +9,18 @@ dotenv.config({ path: path.resolve(__dirname, "../.env") });
 const OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions";
 const DEFAULT_FALLBACK_MODEL = "nvidia/nemotron-3.5-lightning:free";
 const FAST_ATTEMPT_TIMEOUT_MS = 12000;
+const VISION_ATTEMPT_TIMEOUT_MS = 22000;
 const MAX_CONTEXT_TURNS = 16;
+
+// Ordered fallback chain of OpenRouter vision-capable models (accepts base64 data URLs)
+const FREE_VISION_MODELS = [
+  "particle-ai/particle-1:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "google/gemma-4-31b-it:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+  "openrouter/free",
+];
 
 const BASE_SYSTEM_PROMPT = [
   "You are JARVIS AI, a fast, sharp, real-time personal AI assistant.",
@@ -40,10 +51,11 @@ function buildUserContext(profile) {
 function getConfig() {
   const apiKey = (process.env.OPENROUTER_API_KEY || "").trim();
   const model = (process.env.AI_MODEL || "openrouter/free").trim();
+  const visionModel = (process.env.VISION_MODEL || "").trim();
   const timeoutMs = Number(process.env.AI_TIMEOUT_MS) > 0 ? Number(process.env.AI_TIMEOUT_MS) : 30000;
   const appUrl = (process.env.APP_URL || "http://localhost:5000").trim();
   const appName = (process.env.APP_NAME || "JARVIS AI").trim();
-  return { apiKey, model, timeoutMs, appUrl, appName };
+  return { apiKey, model, visionModel, timeoutMs, appUrl, appName };
 }
 
 function createServiceError(message, statusCode, code) {
@@ -154,13 +166,15 @@ async function callOpenRouterOnce({ apiKey, model, messages, temperature, appUrl
         lower.includes("model") &&
         (lower.includes("not found") || lower.includes("invalid") || lower.includes("not a valid"))
       ) {
-        throw mapHttpError(404, model);
+        const nf = mapHttpError(404, model);
+        nf.retryable = true;
+        throw nf;
       }
 
       const err = mapHttpError(response.status, model);
       err.retryable =
         [404, 429, 500, 502, 503].includes(response.status) ||
-        (response.status === 400 && lower.includes("reasoning"));
+        (response.status === 400 && (lower.includes("reasoning") || lower.includes("image") || lower.includes("multimodal")));
       throw err;
     }
 
@@ -222,14 +236,43 @@ async function callOpenRouterOnce({ apiKey, model, messages, temperature, appUrl
 }
 
 /**
+ * Format validated conversation messages into OpenAI-compatible payloads.
+ * Only attaches base64 image payloads for the latest image-bearing turns
+ * to keep latency and token usage snappy.
+ */
+function formatMessagesForOpenRouter(trimmedHistory) {
+  let latestImageIdx = -1;
+  trimmedHistory.forEach((m, idx) => {
+    if (m.role === "user" && m.image) latestImageIdx = idx;
+  });
+
+  return trimmedHistory.map((m, idx) => {
+    if (m.role === "user" && m.image && idx === latestImageIdx) {
+      return {
+        role: "user",
+        content: [
+          { type: "text", text: m.content },
+          { type: "image_url", image_url: { url: m.image } },
+        ],
+      };
+    }
+    return {
+      role: m.role,
+      content: m.image ? `[Previously attached an image] ${m.content}` : m.content,
+    };
+  });
+}
+
+/**
  * Send conversation messages to OpenRouter with:
+ *  - Multimodal Vision image analysis (auto-routes through vision-capable models)
  *  - Exact live real-world date & time grounding
- *  - Optional lightweight web search / URL scraping for current-world queries
+ *  - Optional lightweight web search / live news / weather / URL scraping
  *  - User profile personalization (interests, bio, location)
  *  - Reasoning disabled for fast replies + automatic fallback
  */
 export async function generateChatResponse(conversationMessages, options = {}) {
-  const { apiKey, model, timeoutMs, appUrl, appName } = getConfig();
+  const { apiKey, model, visionModel, timeoutMs, appUrl, appName } = getConfig();
 
   if (!apiKey || apiKey === "your_openrouter_api_key_here") {
     throw createServiceError(
@@ -239,34 +282,50 @@ export async function generateChatResponse(conversationMessages, options = {}) {
     );
   }
 
-  const trimmedHistory = conversationMessages
-    .slice(-MAX_CONTEXT_TURNS)
-    .map(({ role, content }) => ({ role, content }));
+  const trimmedHistory = conversationMessages.slice(-MAX_CONTEXT_TURNS);
+  const hasActiveImage = trimmedHistory.some((m) => m.role === "user" && Boolean(m.image));
 
   const latestUserPrompt = trimmedHistory[trimmedHistory.length - 1]?.content || "";
   const liveTimeBlock = buildLiveTimeContext(options.userTimezone, options.userLocalTime, latestUserPrompt);
   const userProfileBlock = buildUserContext(options.userProfile);
-  const webData = await gatherWebContext(latestUserPrompt, {
-    userLocation: options.userProfile?.location || "",
-    userTimezone: options.userTimezone || "",
-  });
+  const webData = hasActiveImage
+    ? { contextText: "", sources: [], usedWebSearch: false }
+    : await gatherWebContext(latestUserPrompt, {
+        userLocation: options.userProfile?.location || "",
+        userTimezone: options.userTimezone || "",
+      });
 
   const systemParts = [BASE_SYSTEM_PROMPT, liveTimeBlock];
+  if (hasActiveImage) {
+    systemParts.push(
+      "VISION ANALYSIS MODE: An image is attached to the user's latest message. Examine it carefully (objects, text/OCR, colors, layout, people, charts, code, errors) and answer the user's question directly, accurately, and clearly like ChatGPT Vision. Never guess details you cannot clearly see."
+    );
+  }
   if (userProfileBlock) systemParts.push(userProfileBlock);
   if (webData.contextText) systemParts.push(webData.contextText);
 
   const messages = [
     { role: "system", content: systemParts.join("\n\n") },
-    ...trimmedHistory,
+    ...formatMessagesForOpenRouter(trimmedHistory),
   ];
-  const temperature = options.temperature ?? 0.6;
-  const perAttemptMs = Math.min(timeoutMs, FAST_ATTEMPT_TIMEOUT_MS);
+  const temperature = options.temperature ?? (hasActiveImage ? 0.4 : 0.6);
 
-  const attempts = [
-    { model, disableReasoning: true },
-    ...(model !== DEFAULT_FALLBACK_MODEL ? [{ model: DEFAULT_FALLBACK_MODEL, disableReasoning: true }] : []),
-    { model, disableReasoning: false },
-  ];
+  const attempts = hasActiveImage
+    ? [
+        ...(visionModel ? [{ model: visionModel, disableReasoning: false, timeoutMs: VISION_ATTEMPT_TIMEOUT_MS }] : []),
+        ...FREE_VISION_MODELS.filter((m) => m !== visionModel).map((m) => ({
+          model: m,
+          disableReasoning: false,
+          timeoutMs: m === "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free" ? 20000 : 12000,
+        })),
+      ]
+    : [
+        { model, disableReasoning: true, timeoutMs: Math.min(timeoutMs, FAST_ATTEMPT_TIMEOUT_MS) },
+        ...(model !== DEFAULT_FALLBACK_MODEL
+          ? [{ model: DEFAULT_FALLBACK_MODEL, disableReasoning: true, timeoutMs: Math.min(timeoutMs, FAST_ATTEMPT_TIMEOUT_MS) }]
+          : []),
+        { model, disableReasoning: false, timeoutMs: Math.min(timeoutMs, FAST_ATTEMPT_TIMEOUT_MS) },
+      ];
 
   let lastError = null;
   for (const attempt of attempts) {
@@ -279,12 +338,13 @@ export async function generateChatResponse(conversationMessages, options = {}) {
         appUrl,
         appName,
         disableReasoning: attempt.disableReasoning,
-        timeoutMs: perAttemptMs,
+        timeoutMs: attempt.timeoutMs,
       });
       return {
         ...reply,
         usedWebSearch: webData.usedWebSearch,
         sources: webData.sources,
+        hasImage: hasActiveImage,
       };
     } catch (error) {
       lastError = error;
@@ -292,6 +352,14 @@ export async function generateChatResponse(conversationMessages, options = {}) {
         throw error;
       }
     }
+  }
+
+  if (hasActiveImage) {
+    throw createServiceError(
+      "All free vision models on OpenRouter are temporarily busy right now. Please retry in a few seconds (or set VISION_MODEL in backend/.env to a dedicated vision model like openai/gpt-4o-mini or google/gemini-2.5-flash).",
+      503,
+      "VISION_MODELS_BUSY"
+    );
   }
 
   throw lastError || createServiceError("Unable to generate a response from OpenRouter right now.", 502, "PROVIDER_ERROR");

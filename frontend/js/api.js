@@ -76,7 +76,11 @@ export async function sendChatMessage(messages, options = {}) {
     }
 
     const payload = {
-      messages: messages.map(({ role, content }) => ({ role, content })),
+      messages: messages.map(({ role, content, image }) => ({
+        role,
+        content,
+        ...(image ? { image } : {}),
+      })),
       ...(typeof options.temperature === "number" ? { temperature: options.temperature } : {}),
       ...(options.userName ? { userName: options.userName } : {}),
       ...(options.conversationId ? { conversationId: options.conversationId } : {}),

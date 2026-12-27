@@ -273,7 +273,30 @@ export function createMessageElement(message, options = {}) {
   bubble.className = `message-bubble ${message.role === "assistant" && !message.isError ? "markdown-body" : ""}`;
 
   if (message.role === "user" || message.isError) {
-    bubble.textContent = message.content;
+    if (message.role === "user" && message.image && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(message.image)) {
+      const imgWrap = document.createElement("button");
+      imgWrap.type = "button";
+      imgWrap.className = "msg-image-btn";
+      imgWrap.title = "Click to zoom image";
+      const img = document.createElement("img");
+      img.src = message.image;
+      img.alt = "Uploaded image";
+      img.className = "msg-image";
+      imgWrap.appendChild(img);
+      imgWrap.addEventListener("click", () => {
+        const box = document.getElementById("image-lightbox");
+        const boxImg = document.getElementById("lightbox-img");
+        if (box && boxImg) {
+          boxImg.src = message.image;
+          box.hidden = false;
+        }
+      });
+      bubble.appendChild(imgWrap);
+    }
+    const textDiv = document.createElement("div");
+    textDiv.className = "msg-user-text";
+    textDiv.textContent = message.content;
+    bubble.appendChild(textDiv);
   } else {
     if (message.reasoning) {
       const details = document.createElement("details");

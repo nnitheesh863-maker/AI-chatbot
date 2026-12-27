@@ -266,16 +266,23 @@ function sanitizeConversationMessages(messages) {
   return messages
     .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
     .slice(-MAX_MESSAGES_PER_CONVERSATION)
-    .map((m) => ({
-      id: cleanText(m.id || `msg_${Date.now()}`, 64),
-      role: m.role,
-      content: cleanMultilineText(m.content, 12000),
-      ...(m.model ? { model: cleanText(m.model, 100) } : {}),
-      ...(m.isError ? { isError: true } : {}),
-      ...(m.usedWebSearch ? { usedWebSearch: true } : {}),
-      ...(Array.isArray(m.sources) ? { sources: m.sources.slice(0, 5) } : {}),
-      timestamp: m.timestamp || new Date().toISOString(),
-    }));
+    .map((m) => {
+      const hasSafeImage =
+        typeof m.image === "string" &&
+        m.image.length <= 420_000 &&
+        /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(m.image);
+      return {
+        id: cleanText(m.id || `msg_${Date.now()}`, 64),
+        role: m.role,
+        content: cleanMultilineText(m.content, 12000),
+        ...(hasSafeImage ? { image: m.image } : {}),
+        ...(m.model ? { model: cleanText(m.model, 100) } : {}),
+        ...(m.isError ? { isError: true } : {}),
+        ...(m.usedWebSearch ? { usedWebSearch: true } : {}),
+        ...(Array.isArray(m.sources) ? { sources: m.sources.slice(0, 5) } : {}),
+        timestamp: m.timestamp || new Date().toISOString(),
+      };
+    });
 }
 
 export async function listUserConversations(rawUserKey) {
@@ -459,7 +466,7 @@ export async function addDirectMessage(fromName, toName, rawText) {
 // AI Interaction Audit Logs (Admin Console)
 // ============================================================================
 
-export async function recordAiInteraction({ userName, conversationId, userMessage, assistantMessage, model, usedWebSearch = false, sources = [] }) {
+export async function recordAiInteraction({ userName, conversationId, userMessage, assistantMessage, model, usedWebSearch = false, hasImage = false, sources = [] }) {
   const user = await upsertUser(userName || "Guest");
   const entry = {
     id: `ai_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -470,6 +477,7 @@ export async function recordAiInteraction({ userName, conversationId, userMessag
     assistantMessage: cleanMultilineText(assistantMessage, 8000),
     model: cleanText(model || "openrouter/free", 100),
     usedWebSearch: Boolean(usedWebSearch),
+    hasImage: Boolean(hasImage),
     sources: Array.isArray(sources) ? sources.slice(0, 5) : [],
     timestamp: new Date().toISOString(),
   };

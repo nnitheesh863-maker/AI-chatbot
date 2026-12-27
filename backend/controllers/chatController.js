@@ -47,14 +47,16 @@ export async function handleChat(req, res, next) {
     });
 
     // Track every AI interaction permanently in MongoDB (for Admin Console)
-    const lastUserMessage = validation.messages[validation.messages.length - 1]?.content || "";
+    const lastUserEntry = validation.messages[validation.messages.length - 1] || {};
+    const hasImage = validation.messages.some((m) => Boolean(m.image));
     await recordAiInteraction({
       userName: mergedProfile.name || "Guest",
       conversationId: typeof req.body?.conversationId === "string" ? req.body.conversationId : "default",
-      userMessage: lastUserMessage,
+      userMessage: lastUserEntry.image ? `[IMAGE] ${lastUserEntry.content || ""}` : (lastUserEntry.content || ""),
       assistantMessage: reply.content,
       model: reply.model,
       usedWebSearch: reply.usedWebSearch,
+      hasImage,
       sources: reply.sources,
     });
 
